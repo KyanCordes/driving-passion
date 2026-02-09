@@ -19,7 +19,7 @@ app = modal.App("driving-passion")
 # Define the container image with all dependencies and local modules
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("httpx", "fastapi[standard]", "curl_cffi")
+    .pip_install("httpx", "fastapi[standard]", "curl_cffi", "firecrawl-py")
     .add_local_file("constants.py", "/root/constants.py")
     .add_local_file("utils.py", "/root/utils.py")
     .add_local_file("user_agents.py", "/root/user_agents.py")
@@ -40,6 +40,7 @@ image = (
 
 apify_secret = modal.Secret.from_name("apify-secret")
 openrouter_secret = modal.Secret.from_name("openrouter-secret")
+firecrawl_secret = modal.Secret.from_name("firecrawl-secret")
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -96,7 +97,7 @@ async def scrape_vehicle_fn(url: str) -> dict:
 
 @app.function(
     image=image,
-    secrets=[apify_secret],
+    secrets=[apify_secret, firecrawl_secret],
     timeout=120,  # Increased timeout for progressive search
 )
 async def search_dutch_market_fn(vehicle_data: dict) -> dict:
@@ -112,6 +113,7 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
     from pricing_model import score_and_normalize_comparables, calculate_market_value
 
     apify_token = os.environ.get("APIFY_TOKEN")
+    firecrawl_api_key = os.environ.get("FIRECRAWL_API_KEY", "")
 
     # Reconstruct VehicleData from dict
     vehicle = VehicleData(
@@ -139,6 +141,7 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
         apify_token,
         min_comparables=5,
         max_year_delta=5,
+        firecrawl_api_key=firecrawl_api_key,
     )
 
     # Convert to dict format for pricing model
@@ -270,7 +273,7 @@ async def valuate_vehicle_fn(vehicle_data: dict, comparables: list[dict]) -> dic
 
 @app.function(
     image=image,
-        secrets=[apify_secret, openrouter_secret],
+        secrets=[apify_secret, openrouter_secret, firecrawl_secret],
     timeout=300,
 )
 def calculate_import_margin(url: str) -> dict:
@@ -357,7 +360,7 @@ def calculate_import_margin(url: str) -> dict:
                 "dutchMarketValue": retail_price,
                 "dutchMarketValueRange": {
                     "low": quick_sale_price,
-                    "high": round(retail_price * 1.05),
+                    "high": advanced_pricing["valueRange"]["high"] if market_result.get("advancedPricing") else round(retail_price * 1.05),
                 },
                 "comparablesCount": market_result["stats"]["count"],
                 "sources": market_result.get("sources", ["autoscout24"]),
@@ -413,7 +416,7 @@ def calculate_import_margin(url: str) -> dict:
 
 @app.function(
     image=image,
-        secrets=[apify_secret, openrouter_secret],
+        secrets=[apify_secret, openrouter_secret, firecrawl_secret],
     timeout=300,
 )
 @modal.fastapi_endpoint(method="POST", docs=True)

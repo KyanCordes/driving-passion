@@ -344,14 +344,11 @@ def calculate_market_value(
 
     estimated_value = int(weighted_value + equipment_adjustment)
 
-    # Value range (±15% or based on actual spread)
-    normalized_prices = [c.normalized_price for c in relevant_comps]
-    if len(normalized_prices) >= 3:
-        low = int(min(normalized_prices))
-        high = int(max(normalized_prices))
-    else:
-        low = int(estimated_value * 0.85)
-        high = int(estimated_value * 1.15)
+    # Value range based on estimated value
+    # Quick sale = 10% below market value, optimistic = 10% above
+    # This avoids outlier comparables (e.g. cheaper model variants) skewing the range
+    low = int(estimated_value * 0.90)
+    high = int(estimated_value * 1.10)
 
     # Confidence based on number and quality of comparables
     confidence = min(1.0, (

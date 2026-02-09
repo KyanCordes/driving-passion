@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "firecrawl": {
+      "command": "/Users/kyan/.nvm/versions/node/v24.13.0/bin/npx",
+      "args": ["-y", "firecrawl-mcp"],
+      "env": {
+        "FIRECRAWL_API_KEY": "fc-658bf152cd2b41c49de82f4f6fe3d52e",
+        "PATH": "/Users/kyan/.nvm/versions/node/v24.13.0/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    }
+  }
+}

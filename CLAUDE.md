@@ -1,232 +1,113 @@
-# Driving Passion - Auto Import Calculator
+# CLAUDE.md
 
-## Project Overzicht
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Dit is een auto import calculator die berekent of het winstgevend is om een auto uit Duitsland te importeren naar Nederland. De tool analyseert Duitse advertenties (mobile.de en autoscout24.de), berekent BPM, zoekt vergelijkbare auto's in Nederland, en geeft een AI-gestuurde taxatie.
+## Project Overview
 
-## Architectuur
+Auto import calculator that determines whether importing a car from Germany to the Netherlands is profitable. Analyzes German listings (AutoScout24), calculates Dutch BPM tax, finds comparable Dutch listings, provides AI valuation, and calculates margin.
 
-### Backend: Modal (PRIMAIR)
+## Commands
 
-De backend draait op **Modal** (modal.com). Dit is de primaire en enige actieve backend.
-
-**Endpoints:**
-- `POST /analyze` - Analyseer een Duitse advertentie
-- `GET /health` - Health check
-- `POST /bpm` - BPM berekening alleen
-
-**Modal App URL:** https://modal.com/apps/novaitec/main/deployed/driving-passion
-
-**Belangrijke bestanden:**
-- `modal-app/app.py` - Hoofdapplicatie en endpoints
-- `modal-app/constants.py` - Configuratie (BPM tarieven, Apify actors, AI model)
-- `modal-app/scrapers.py` - Scraping logica voor mobile.de en autoscout24.de
-- `modal-app/bpm_calculator.py` - BPM berekening met keuzerecht (optimaal historisch regime)
-- `modal-app/dutch_market.py` - Nederlandse markt zoeken
-- `modal-app/valuation.py` - AI taxatie via OpenRouter
-
-### Frontend: Next.js (Vercel)
-
-- Directory: `web/`
-- Draait op Vercel
-- Roept de Modal API aan
-
-## Secrets & Credentials
-
-Secrets worden beheerd via Modal:
-
+### Backend (Modal)
 ```bash
-# Apify secret (voor scraping)
-modal secret create apify-secret APIFY_TOKEN=<token>
+cd modal-app && python3 -m modal deploy app.py   # Deploy backend
+modal logs driving-passion                         # View production logs
+```
 
-# OpenRouter secret (voor AI taxatie)
+### Frontend (Next.js)
+```bash
+cd web && npm install    # Install dependencies
+cd web && npm run dev    # Local dev server (port 3000)
+cd web && npm run build  # Production build
+cd web && npm run lint   # Lint
+```
+
+### Secrets (one-time setup)
+```bash
+modal secret create apify-secret APIFY_TOKEN=<token>
 modal secret create openrouter-secret OPENROUTER_API_KEY=<key>
 ```
 
-**Apify Account:**
-- User ID: n7wcUu8LR7TshyTQO
+Frontend auto-deploys via Vercel on push to main.
 
-## Deployment
+## Architecture
 
-### Modal App deployen:
-```bash
-cd modal-app
-python3 -m modal deploy app.py
+**Backend:** Python on Modal (modal.com) — 3 HTTP endpoints, 5 internal functions
+**Frontend:** Next.js 14 + React 18 + TailwindCSS on Vercel — single-page app in `web/app/page.tsx`
+**AI Valuation:** OpenRouter API with `anthropic/claude-sonnet-4` (configured in `constants.py`)
+
+### Backend Modules (`modal-app/`)
+
+| File | Purpose |
+|------|---------|
+| `app.py` | FastAPI endpoints (`/analyze`, `/health`, `/bpm`) + Modal function orchestration |
+| `scrapers.py` | German listing extraction: direct HTTP + `__NEXT_DATA__` JSON parsing, Apify fallback |
+| `dutch_market.py` | Parallel search on 5 Dutch platforms with deduplication and progressive matching |
+| `bpm_calculator.py` | BPM tax calculation with keuzerecht (historical regime optimization) |
+| `valuation.py` | AI valuation prompt construction and response parsing |
+| `pricing_model.py` | Comparable scoring, depreciation rate, equipment adjustment |
+| `constants.py` | All BPM tariffs, import costs, thresholds, Apify actors, AI model config |
+| `utils.py` | Fuel type normalization, PHEV detection, weighted CO2 estimation |
+| `user_agents.py` | Random user agent rotation for scraping |
+
+### Data Flow
+```
+German URL → Scrape vehicle → Search 5 Dutch platforms (parallel)
+                                       ↓
+                              AI Valuation + BPM calculation
+                                       ↓
+                              Margin = Dutch value - (German price + BPM + import costs)
+                                       ↓
+                              GO (>€2500) / CONSIDER (>€1000) / NO-GO
 ```
 
-### Vercel (frontend):
-Push naar main branch, Vercel deployed automatisch.
+### API Endpoints
 
-## Ondersteunde Bronnen
+- **POST /analyze** `{ "url": "https://autoscout24.de/..." }` — Full analysis pipeline (~45-60s)
+- **GET /health** — Health check
+- **POST /bpm** `{ "co2_gkm": 209, "fuel_type": "petrol", "first_registration_date": "2014-04-01" }` — BPM only
 
-### Duitse advertenties (input):
-- **mobile.de** - ❌ **NIET WERKEND** (Apify actor discontinued)
-- **AutoScout24** (alle domeinen) - ✅ Direct HTTP scraping
-  - **autoscout24.de** (Duits)
-  - **autoscout24.nl** (Nederlands)
-  - **autoscout24.be** (Belgisch)
-  - **autoscout24.com** (Internationaal)
+## Domain Knowledge
 
-**Scraping Strategy:**
-- **AutoScout24 (alle domeinen)**: Direct HTTP + JSON extraction (__NEXT_DATA__) - **WERKT**
-  - Ondersteunt .de, .nl, .be, .com en alle andere AutoScout24 domeinen
-  - Automatische detectie van domain-specifieke structuren (direct scraping vs Apify format)
-  - Multilingual support (Duits, Nederlands, etc.) via genormaliseerde parsing
-- **Mobile.de**: Apify actor discontinued - **WERKT NIET**
-- **Cost Savings**: ~€120-180/year (AutoScout24 direct scraping)
-- **Configuration**: `USE_DIRECT_SCRAPING = True` in [constants.py](modal-app/constants.py:72)
-- **Performance**: Direct scraping ~10-15s vs Apify ~30s
+### BPM & Keuzerecht (critical business logic)
 
-### Nederlandse markt (vergelijking):
-- **AutoScout24 NL** - Direct scraping via httpx
-- **AutoTrack.nl** - Direct scraping via httpx (eigendom AutoScout24, Dec 2025)
-- **Gaspedaal.nl** - Direct scraping via httpx (meta-aggregator, eigendom AutoScout24)
-- **Occasions.nl** - Direct scraping via httpx (WordPress platform)
-- **Marktplaats.nl** - Via Apify actor `ivanvs~marktplaats-scraper`
+The BPM calculator implements **keuzerecht** (Article 110 VWEU): importers may choose any historical tax regime from the vehicle's first registration date to present. The calculator evaluates all 7 regimes (2020 H2 through 2026) and picks the lowest.
 
-Alle 5 bronnen worden parallel doorzocht. Resultaten worden gededupliceerd op basis van URL (belangrijk voor Gaspedaal die aggregeert van andere sites) en gesorteerd op prijs.
+- **Formula:** `Rest BPM = (Gross BPM + Diesel surcharge) × (1 - depreciation%)`
+- **Gross BPM:** CO2-bracket based, each regime has different brackets/rates
+- **Diesel surcharge:** `(CO2 - 69) × rate` when CO2 > 70 g/km
+- **Depreciation:** Forfaitaire tabel based on vehicle age in months
+- **EV exemption:** Pre-2025 EVs get €0 BPM via keuzerecht
+- **Pre-WLTP:** Cars before July 2020 show a warning (NEDC regime not implemented)
+- **Verified regimes:** 2020 H2, 2024, 2025, 2026. Estimated: 2021, 2022, 2023
+- **All tariffs:** `HISTORICAL_BPM_REGIMES` in `constants.py`
 
-## Apify Actors
+### PHEV Detection
 
-### Duitse bronnen (input):
-- **mobile.de:** `3x1t~mobile-de-scraper` - ❌ **DISCONTINUED** (niet meer beschikbaar)
-- **autoscout24.de:** `3x1t~autoscout24-scraper-ppr` (Pay-per-result, fallback only)
+PHEVs need special handling: their weighted CO2 (~40-60 g/km) is much lower than ICE-only CO2 (~180-250 g/km), causing massive BPM differences.
 
-**Status:**
-- **Mobile.de**: Apify actor discontinued, niet werkend
-- **AutoScout24.de**: Direct HTTP scraping werkt (primary). Apify als fallback.
+- `normalize_fuel_type()` checks hybrid BEFORE petrol/diesel (because "Elektro/Benzine" contains both)
+- `is_phev_model_name()` detects PHEVs from model names (TFSI e, 330e, GTE, etc.)
+- `estimate_phev_weighted_co2()` uses WLTP utility factor: `UF = 1 - e^(-0.0299 × range_km)`
 
-**Fallback Strategy (AutoScout24 only):**
-Apify wordt alleen gebruikt als:
-- Direct scraping is blocked (403)
-- Rate limited (429)
-- Parse errors occur
-- `USE_DIRECT_SCRAPING` is set to `False`
+### Scraping Strategy
 
-Beide actors zijn/waren van ontwikkelaar (3x1t).
+**German listings (input):**
+- **AutoScout24** (all domains: .de, .nl, .be, .com): Direct HTTP + `__NEXT_DATA__` JSON extraction. Apify actor `3x1t~autoscout24-scraper-ppr` as fallback on 403/429/parse errors.
+- **Mobile.de**: Not working (Apify actor `3x1t~mobile-de-scraper` discontinued)
+- Toggle: `USE_DIRECT_SCRAPING` in `constants.py`
 
-### Nederlandse bronnen (vergelijking):
-- **marktplaats.nl:** `ivanvs~marktplaats-scraper` (Pay-per-event)
+**Dutch market (comparison) — 5 platforms searched in parallel:**
+- AutoScout24 NL, AutoTrack.nl, Gaspedaal.nl (meta-aggregator), Occasions.nl — all via direct httpx
+- Marktplaats.nl — via Apify actor `ivanvs~marktplaats-scraper`
+- Results deduplicated by URL (Gaspedaal aggregates from other sites)
+- Progressive search: starts ±1 year, expands to ±5 years until 5+ comparables found
 
-Om de Marktplaats actor te gebruiken, ga naar https://apify.com/ivanvs/marktplaats-scraper en klik "Try for free".
+## Troubleshooting
 
-## AI Model
-
-- Provider: OpenRouter
-- Model: `anthropic/claude-sonnet-4`
-
-## BPM Tarieven & Keuzerecht
-
-De BPM-calculator implementeert het **keuzerecht** (Artikel 110 VWEU): bij import mag de importeur kiezen welk belastingregime wordt toegepast, van de Datum Eerste Toelating (DET) tot de datum van aangifte. Het laagste tarief mag worden gekozen.
-
-**Geïmplementeerde regimes (WLTP):**
-- **2020 H2** (eerste WLTP jaar) - GEVERIFIEERD
-- **2021** - GESCHAT (geïnterpoleerd)
-- **2022** - GESCHAT (met data punt validatie)
-- **2023** - GESCHAT (geïnterpoleerd)
-- **2024** - GEVERIFIEERD (Belastingdienst/AutoRAI)
-- **2025** - GEVERIFIEERD (Belastingdienst/Promovendum)
-- **2026** - GEVERIFIEERD (Belastingdienst officieel)
-
-**EV-vrijstelling:** Auto's met DET vóór 2025 waren vrijgesteld van BPM. Via keuzerecht krijgen geïmporteerde EVs met DET vóór 2025 €0 BPM.
-
-**Pre-WLTP (NEDC):** Voor auto's met DET vóór juli 2020 wordt een melding getoond dat NEDC-regime mogelijk lagere BPM oplevert. NEDC-tarieven zijn niet geïmplementeerd (vereist NEDC CO2-waarde van CvO).
-
-**Configuratie:** Alle tarieven staan in `HISTORICAL_BPM_REGIMES` in `modal-app/constants.py`.
-
-## Veelvoorkomende Problemen
-
-### Direct scraping wordt geblokkeerd (403/429)
-- Het systeem valt automatisch terug op Apify actors
-- Check Modal logs: `modal logs driving-passion` voor details
-- Als dit vaak gebeurt, overweeg `USE_DIRECT_SCRAPING = False` in constants.py
-
-### Direct scraping werkt niet (parse errors)
-- Het systeem valt automatisch terug op Apify actors
-- Website structuur kan gewijzigd zijn (JSON paden)
-- Check Modal logs voor "PARSE_ERROR" berichten
-- Tijdelijk disablen: `USE_DIRECT_SCRAPING = False` in constants.py
-
-### AI taxatie fout "model not found"
-- Controleer of `DEFAULT_AI_MODEL` in constants.py correct is
-- Moet zijn: `anthropic/claude-sonnet-4` (zonder datum suffix)
-
-### AutoScout24 scraping faalt (alle domeinen: .de, .nl, .be, .com)
-- **Ondersteunde domeinen**: autoscout24.de, autoscout24.nl, autoscout24.be, autoscout24.com
-- Direct scraping: Check Modal logs voor "AUTOSCOUT24.DE DIRECT" errors
-- De scraper detecteert automatisch het domain en gebruikt de juiste parsing strategie
-- Apify fallback (alleen .de): Controleer of de Apify actor `3x1t~autoscout24-scraper-ppr` beschikbaar is
-- Ga naar https://apify.com/3x1t/autoscout24-scraper-ppr en klik "Try for free" (indien Apify nodig)
-
-### Mobile.de scraping faalt
-- **Status**: Apify actor `3x1t~mobile-de-scraper` is DISCONTINUED
-- **Huidige situatie**: Mobile.de scraping werkt NIET
-
-### Marktplaats resultaten ontbreken
-- Controleer of de actor `ivanvs~marktplaats-scraper` is toegevoegd aan je Apify account
-- Ga naar https://apify.com/ivanvs/marktplaats-scraper en klik "Try for free"
-- Check Modal logs: `modal logs driving-passion`
-
-### Apify fout (fallback fails)
-- Controleer of de Modal secret `apify-secret` correct is ingesteld
-- Controleer Apify account credits
-- Als credits op zijn, werkt alleen direct scraping (mobile.de en autoscout24.de)
-
-## Flow Diagram
-
-```
-Duitse advertentie (mobile.de / autoscout24.de)
-                    │
-                    ▼
-         ┌─────────────────────┐
-         │   Scrape vehicle    │
-         │  (Direct HTTP +     │
-         │   Apify fallback)   │
-         └──────────┬──────────┘
-                    │
-        ┌───────────┴───────────────────────────────┐
-        │     Dutch Market Search (5 platforms)     │
-        │         Parallel + Deduplication          │
-        └───────────┬───────────────────────────────┘
-                    │
-        ┌───────────┼───────────┬──────────┬────────┐
-        ▼           ▼           ▼          ▼        ▼
-  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌──────┐ ┌────────┐
-  │AutoScout│ │AutoTrack│ │Gaspedaal│ │Occas.│ │Markt-  │
-  │24 NL    │ │ (HTTP)  │ │ (HTTP)  │ │(HTTP)│ │plaats  │
-  │ (HTTP)  │ │         │ │  meta   │ │  WP  │ │(Apify) │
-  └────┬────┘ └────┬────┘ └────┬────┘ └───┬──┘ └───┬────┘
-       │           │           │          │        │
-       └───────────┴───────────┴──────────┴────────┘
-                           │
-                           ▼
-                   ┌───────────────┐
-                   │  AI Taxatie   │
-                   │ (OpenRouter)  │
-                   └───────┬───────┘
-                           │
-                           ▼
-                   ┌───────────────┐
-                   │ BPM + Marge   │
-                   │  berekening   │
-                   └───────────────┘
-
-Scraping Strategy Details:
-┌──────────────────────────────────────────────────┐
-│  German Sites (mobile.de / autoscout24.de)       │
-├──────────────────────────────────────────────────┤
-│  AutoScout24.de:                                 │
-│  1. Try Direct HTTP Scraping (10-15s, FREE)      │
-│     - Extract __NEXT_DATA__                      │
-│     - If SUCCESS → Return data                   │
-│     - If LISTING_OFFLINE → Return error          │
-│     - If OTHER ERROR → Try Apify fallback        │
-│                                                   │
-│  2. Apify Fallback (30s, PAID)                   │
-│     - 3x1t~autoscout24-scraper-ppr               │
-│                                                   │
-│  Mobile.de: ❌ NOT WORKING                       │
-│  - Apify actor discontinued                      │
-└──────────────────────────────────────────────────┘
-```
-
+- **Scraping blocked (403/429):** Auto-fallback to Apify. If persistent: set `USE_DIRECT_SCRAPING = False` in constants.py
+- **Parse errors:** Check Modal logs for "PARSE_ERROR" — AutoScout24 may have changed JSON structure
+- **AI "model not found":** Check `DEFAULT_AI_MODEL` in constants.py (must be `anthropic/claude-sonnet-4`)
+- **Missing Marktplaats results:** Actor must be added to Apify account: https://apify.com/ivanvs/marktplaats-scraper
+- **Apify failures:** Check Modal secret `apify-secret` and Apify account credits
+- **Logs:** `modal logs driving-passion`

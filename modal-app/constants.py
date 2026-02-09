@@ -228,6 +228,10 @@ MARGIN_THRESHOLDS = {
 # Direct scraping toggle - set to False to disable direct HTTP scraping and use Apify only
 USE_DIRECT_SCRAPING = True
 
+# Firecrawl toggles
+USE_FIRECRAWL_FALLBACK = True   # Use Firecrawl as fallback when direct scraping fails
+USE_FIRECRAWL_SEARCH = True     # Use Firecrawl web search as additional Dutch market source
+
 APIFY_ACTORS = {
     "mobile_de": "3x1t~mobile-de-scraper",  # Rental version (not PPR) - supports detail pages
     "autoscout24": "3x1t~autoscout24-scraper-ppr",  # Same developer as mobile.de

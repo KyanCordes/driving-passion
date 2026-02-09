@@ -12,7 +12,7 @@ import asyncio
 
 from scrapers import VehicleData
 from utils import extract_model_variant
-from constants import APIFY_ACTORS
+from constants import APIFY_ACTORS, USE_FIRECRAWL_FALLBACK, USE_FIRECRAWL_SEARCH
 from user_agents import get_random_headers, get_random_user_agent
 
 
@@ -48,6 +48,184 @@ async def _curl_cffi_get(url: str, referer: str = "") -> str:
         if response.status_code != 200:
             raise Exception(f"HTTP {response.status_code} for {url}")
         return response.text
+
+
+async def _firecrawl_get(url: str, firecrawl_api_key: str) -> str:
+    """
+    Fetch URL using Firecrawl API. Used as fallback when direct HTTP/curl_cffi fails.
+    Returns raw HTML content.
+    """
+    from firecrawl import AsyncFirecrawl
+
+    print(f"[FIRECRAWL FALLBACK] Scraping: {url}")
+    firecrawl = AsyncFirecrawl(api_key=firecrawl_api_key)
+    result = await firecrawl.scrape(url, formats=["html"])
+    html = result.get("html", "")
+    if not html:
+        raise Exception("Firecrawl returned no HTML content")
+    print(f"[FIRECRAWL FALLBACK] Got HTML, length: {len(html)}")
+    return html
+
+
+async def search_firecrawl_web(
+    vehicle: "VehicleData",
+    firecrawl_api_key: str,
+) -> list:
+    """
+    Search the web via Firecrawl for Dutch car listings.
+    Uses Firecrawl's search API to find listings across all Dutch platforms.
+
+    Returns list of DutchComparable objects.
+    """
+    from firecrawl import AsyncFirecrawl
+
+    base_model = extract_base_model_name(vehicle.model)
+    query = f"{vehicle.make} {base_model} {vehicle.year} te koop Nederland"
+    print(f"[FIRECRAWL SEARCH] Searching: {query}")
+
+    try:
+        firecrawl = AsyncFirecrawl(api_key=firecrawl_api_key)
+        results = await firecrawl.search(query, limit=5)
+
+        web_results = results.get("data", results.get("web", []))
+        if not web_results:
+            print("[FIRECRAWL SEARCH] No web results found")
+            return []
+
+        print(f"[FIRECRAWL SEARCH] Got {len(web_results)} web results")
+
+        comparables = []
+        for result in web_results:
+            result_url = result.get("url", "")
+            markdown = result.get("markdown", "")
+
+            if not markdown or not result_url:
+                continue
+
+            # Skip non-Dutch car platforms and generic pages
+            if not any(domain in result_url for domain in [
+                "autoscout24.nl", "autotrack.nl", "gaspedaal.nl",
+                "occasions.nl", "marktplaats.nl", "autowereld.nl",
+                "autoweek.nl", "viabovag.nl", "autokopen.nl",
+            ]):
+                continue
+
+            # Parse individual listings from markdown
+            parsed = _parse_firecrawl_markdown_listings(markdown, result_url)
+            comparables.extend(parsed)
+
+        # Filter by vehicle specs
+        filtered = _filter_firecrawl_results(comparables, vehicle)
+        print(f"[FIRECRAWL SEARCH] Found {len(filtered)} comparables (from {len(comparables)} parsed)")
+        return filtered
+
+    except Exception as e:
+        print(f"[FIRECRAWL SEARCH] Error: {e}")
+        return []
+
+
+def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
+    """
+    Parse vehicle listings from Firecrawl markdown content.
+    Extracts price, mileage, year from markdown text patterns.
+    """
+    comparables = []
+
+    # Split markdown into sections that look like individual listings
+    # Common patterns: price followed by details
+    price_pattern = re.compile(r'€\s*([\d.]+(?:,\d+)?)')
+    mileage_pattern = re.compile(r'([\d.]+)\s*km\b', re.IGNORECASE)
+    year_pattern = re.compile(r'\b(\d{2})/(\d{4})\b')  # MM/YYYY format
+    url_pattern = re.compile(r'\[.*?\]\((https?://[^\s)]+)\)')
+
+    # Find all prices in the markdown
+    prices = list(price_pattern.finditer(markdown))
+
+    for price_match in prices:
+        price_str = price_match.group(1).replace('.', '').replace(',', '')
+        try:
+            price = int(price_str)
+        except ValueError:
+            continue
+
+        if price < 1000 or price > 500000:
+            continue
+
+        # Look in the surrounding context (500 chars before and after the price)
+        start = max(0, price_match.start() - 500)
+        end = min(len(markdown), price_match.end() + 500)
+        context = markdown[start:end]
+
+        # Extract mileage from context
+        mileage = 0
+        mileage_matches = mileage_pattern.findall(context)
+        for m_str in mileage_matches:
+            m_clean = m_str.replace('.', '')
+            try:
+                m_val = int(m_clean)
+                if 1000 < m_val < 500000:  # Reasonable km range
+                    mileage = m_val
+                    break
+            except ValueError:
+                continue
+
+        # Extract year from context
+        year = 0
+        year_matches = year_pattern.findall(context)
+        for month_str, year_str in year_matches:
+            try:
+                y = int(year_str)
+                if 2000 <= y <= 2027:
+                    year = y
+                    break
+            except ValueError:
+                continue
+
+        # Extract listing URL from context, fall back to source URL
+        listing_url = source_url
+        url_matches = url_pattern.findall(context)
+        for u in url_matches:
+            if any(d in u for d in ["autoscout24", "autotrack", "marktplaats", "gaspedaal"]):
+                listing_url = u
+                break
+
+        # Extract title from context (first line or bold text)
+        title = ""
+        title_match = re.search(r'\*\*([^*]+)\*\*', context)
+        if title_match:
+            title = title_match.group(1).strip()[:100]
+
+        if price > 0:
+            comparables.append(DutchComparable(
+                price_eur=price,
+                mileage_km=mileage,
+                year=year,
+                title=title or f"Listing from {source_url.split('/')[2]}",
+                listing_url=listing_url,
+                source="firecrawl",
+                location="",
+            ))
+
+    return comparables
+
+
+def _filter_firecrawl_results(
+    comparables: list, vehicle: "VehicleData"
+) -> list:
+    """Filter Firecrawl results to match target vehicle specs."""
+    filtered = []
+    for comp in comparables:
+        # Year filter: ±5 years
+        if comp.year and abs(comp.year - vehicle.year) > 5:
+            continue
+        # Mileage filter: ±50%
+        if comp.mileage_km:
+            min_km = int(vehicle.mileage_km * 0.5)
+            max_km = int(vehicle.mileage_km * 1.5)
+            if comp.mileage_km < min_km or comp.mileage_km > max_km:
+                continue
+        filtered.append(comp)
+    return filtered
 
 
 @dataclass
@@ -712,42 +890,49 @@ def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
     return comparables
 
 
-async def search_autotrack_nl(vehicle: VehicleData) -> list[DutchComparable]:
+async def search_autotrack_nl(
+    vehicle: VehicleData, firecrawl_api_key: str = ""
+) -> list[DutchComparable]:
     """
     Search AutoTrack.nl for comparable vehicles.
-
-    Args:
-        vehicle: The target vehicle to find comparables for
-
-    Returns:
-        List of comparable vehicles from AutoTrack
+    Falls back to Firecrawl if curl_cffi fails.
     """
     search_url = build_autotrack_search_url(vehicle)
+    html = ""
 
     try:
         html = await _curl_cffi_get(search_url, referer="https://www.autotrack.nl/")
-
-        # Parse all results
-        all_results = parse_autotrack_search_results(html)
-
-        # Wide filter: ±5 years, ±50% km (progressive search narrows further)
-        filtered = []
-        min_km = int(vehicle.mileage_km * 0.5)
-        max_km = int(vehicle.mileage_km * 1.5)
-
-        for comp in all_results:
-            if comp.year and abs(comp.year - vehicle.year) > 5:
-                continue
-            if comp.mileage_km and (comp.mileage_km < min_km or comp.mileage_km > max_km):
-                continue
-            filtered.append(comp)
-
-        print(f"[AUTOTRACK] Filtered to {len(filtered)} results (from {len(all_results)} total) matching year={vehicle.year}±5, km={vehicle.mileage_km}±50%")
-        return filtered
-
     except Exception as e:
-        print(f"[AUTOTRACK] Error searching: {e}")
+        print(f"[AUTOTRACK] Direct scraping failed: {e}")
+        if firecrawl_api_key and USE_FIRECRAWL_FALLBACK:
+            try:
+                html = await _firecrawl_get(search_url, firecrawl_api_key)
+            except Exception as e2:
+                print(f"[AUTOTRACK] Firecrawl fallback also failed: {e2}")
+                return []
+        else:
+            return []
+
+    if not html:
         return []
+
+    # Parse all results
+    all_results = parse_autotrack_search_results(html)
+
+    # Wide filter: ±5 years, ±50% km (progressive search narrows further)
+    filtered = []
+    min_km = int(vehicle.mileage_km * 0.5)
+    max_km = int(vehicle.mileage_km * 1.5)
+
+    for comp in all_results:
+        if comp.year and abs(comp.year - vehicle.year) > 5:
+            continue
+        if comp.mileage_km and (comp.mileage_km < min_km or comp.mileage_km > max_km):
+            continue
+        filtered.append(comp)
+
+    print(f"[AUTOTRACK] Filtered to {len(filtered)} results (from {len(all_results)} total) matching year={vehicle.year}±5, km={vehicle.mileage_km}±50%")
+    return filtered
 
 
 # =============================================================================
@@ -897,20 +1082,15 @@ def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
     return comparables
 
 
-async def search_gaspedaal_nl(vehicle: VehicleData) -> list[DutchComparable]:
+async def search_gaspedaal_nl(
+    vehicle: VehicleData, firecrawl_api_key: str = ""
+) -> list[DutchComparable]:
     """
     Search Gaspedaal.nl for comparable vehicles.
-
-    Gaspedaal is a meta-aggregator that combines results from multiple sources,
-    so results may include duplicates from AutoScout24/Marktplaats.
-
-    Args:
-        vehicle: The target vehicle to find comparables for
-
-    Returns:
-        List of comparable vehicles from Gaspedaal
+    Falls back to Firecrawl if curl_cffi fails.
     """
     search_url = build_gaspedaal_search_url(vehicle)
+    html = ""
 
     try:
         html = await _curl_cffi_get(search_url, referer="https://www.gaspedaal.nl/")
@@ -972,7 +1152,31 @@ async def search_gaspedaal_nl(vehicle: VehicleData) -> list[DutchComparable]:
         return filtered
 
     except Exception as e:
-        print(f"[GASPEDAAL] Error searching: {e}")
+        print(f"[GASPEDAAL] Direct scraping failed: {e}")
+        if firecrawl_api_key and USE_FIRECRAWL_FALLBACK:
+            try:
+                html = await _firecrawl_get(search_url, firecrawl_api_key)
+                all_results = parse_gaspedaal_search_results(html)
+                # Apply same filtering
+                filtered = []
+                base_model = extract_base_model_name(vehicle.model)
+                make_lower = vehicle.make.lower()
+                model_lower = base_model.lower()
+                min_km = int(vehicle.mileage_km * 0.5)
+                max_km = int(vehicle.mileage_km * 1.5)
+                for comp in all_results:
+                    title_lower = comp.title.lower()
+                    if make_lower not in title_lower:
+                        continue
+                    if comp.year and abs(comp.year - vehicle.year) > 5:
+                        continue
+                    if comp.mileage_km and (comp.mileage_km < min_km or comp.mileage_km > max_km):
+                        continue
+                    filtered.append(comp)
+                print(f"[GASPEDAAL] Firecrawl fallback: {len(filtered)} results")
+                return filtered
+            except Exception as e2:
+                print(f"[GASPEDAAL] Firecrawl fallback also failed: {e2}")
         return []
 
 
@@ -1159,17 +1363,12 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
     return comparables
 
 
-async def search_occasions_nl(vehicle: VehicleData) -> list[DutchComparable]:
+async def search_occasions_nl(
+    vehicle: VehicleData, firecrawl_api_key: str = ""
+) -> list[DutchComparable]:
     """
     Search Occasions.nl for comparable vehicles.
-
-    WordPress-based platform with variable HTML structure.
-
-    Args:
-        vehicle: The target vehicle to find comparables for
-
-    Returns:
-        List of comparable vehicles from Occasions.nl
+    Falls back to Firecrawl if httpx fails.
     """
     search_url = build_occasions_search_url(vehicle)
 
@@ -1182,11 +1381,16 @@ async def search_occasions_nl(vehicle: VehicleData) -> list[DutchComparable]:
                 timeout=30,
             )
             response.raise_for_status()
-
             return parse_occasions_search_results(response.text)
 
         except Exception as e:
-            print(f"[OCCASIONS] Error searching: {e}")
+            print(f"[OCCASIONS] Direct scraping failed: {e}")
+            if firecrawl_api_key and USE_FIRECRAWL_FALLBACK:
+                try:
+                    html = await _firecrawl_get(search_url, firecrawl_api_key)
+                    return parse_occasions_search_results(html)
+                except Exception as e2:
+                    print(f"[OCCASIONS] Firecrawl fallback also failed: {e2}")
             return []
 
 
@@ -1257,28 +1461,22 @@ async def search_autoscout24_nl(vehicle: VehicleData) -> list[DutchComparable]:
 
 async def search_dutch_market(
     vehicle: VehicleData,
-    apify_token: Optional[str] = None
+    apify_token: Optional[str] = None,
+    firecrawl_api_key: str = "",
 ) -> list[DutchComparable]:
     """
     Search the Dutch market for comparable vehicles.
-    Combines results from 5 platforms: AutoScout24 NL, AutoTrack, Gaspedaal,
-    Occasions.nl, and Marktplaats.
-
-    Args:
-        vehicle: The target vehicle to find comparables for
-        apify_token: Apify API token for Marktplaats search (optional)
-
-    Returns:
-        List of comparable vehicles from multiple sources, deduplicated and sorted by price
+    Combines results from up to 6 platforms: AutoScout24 NL, AutoTrack, Gaspedaal,
+    Occasions.nl, Marktplaats, and Firecrawl web search.
     """
     all_comparables = []
 
     # Create all search tasks
     tasks = [
-        search_autoscout24_nl(vehicle),       # Direct HTTP
-        search_autotrack_nl(vehicle),         # Direct HTTP (AutoScout24 owned)
-        search_gaspedaal_nl(vehicle),         # Direct HTTP (meta-aggregator)
-        search_occasions_nl(vehicle),         # Direct HTTP (WordPress)
+        search_autoscout24_nl(vehicle),
+        search_autotrack_nl(vehicle, firecrawl_api_key),
+        search_gaspedaal_nl(vehicle, firecrawl_api_key),
+        search_occasions_nl(vehicle, firecrawl_api_key),
     ]
 
     source_names = ["AutoScout24 NL", "AutoTrack", "Gaspedaal", "Occasions"]
@@ -1287,6 +1485,11 @@ async def search_dutch_market(
     if apify_token:
         tasks.append(search_marktplaats_via_apify(vehicle, apify_token))
         source_names.append("Marktplaats")
+
+    # Add Firecrawl web search as independent source
+    if firecrawl_api_key and USE_FIRECRAWL_SEARCH:
+        tasks.append(search_firecrawl_web(vehicle, firecrawl_api_key))
+        source_names.append("Firecrawl")
 
     # Run all searches in parallel with error handling
     print(f"[DUTCH MARKET] Searching {len(tasks)} platforms in parallel...")
@@ -1330,38 +1533,34 @@ async def search_dutch_market_progressive(
     apify_token: Optional[str] = None,
     min_comparables: int = 5,
     max_year_delta: int = 5,
+    firecrawl_api_key: str = "",
 ) -> list[DutchComparable]:
     """
     Progressively search Dutch market with expanding year ranges.
 
-    Strategy: Run AutoTrack/Gaspedaal/Occasions/Marktplaats only ONCE (they
-    don't support URL-based year/km filtering). Only re-run AutoScout24 NL
+    Strategy: Run AutoTrack/Gaspedaal/Occasions/Marktplaats/Firecrawl only ONCE
+    (they don't support URL-based year/km filtering). Only re-run AutoScout24 NL
     with progressively wider parameters since it supports URL-based filtering.
-
-    Args:
-        vehicle: Target vehicle to find comparables for
-        apify_token: Apify API token for Marktplaats
-        min_comparables: Minimum number of comparables desired
-        max_year_delta: Maximum year difference to search
-
-    Returns:
-        List of comparable vehicles from multiple year ranges
     """
     print(f"[PROGRESSIVE SEARCH] Target: {vehicle.make} {vehicle.model} ({vehicle.year})")
     print(f"[PROGRESSIVE SEARCH] Goal: Find at least {min_comparables} comparables")
 
     # Step 1: Run non-AutoScout24 platforms once (they don't support URL filtering)
-    # Use wide year range for client-side filtering since we only call them once
     other_tasks = [
-        search_autotrack_nl(vehicle),
-        search_gaspedaal_nl(vehicle),
-        search_occasions_nl(vehicle),
+        search_autotrack_nl(vehicle, firecrawl_api_key),
+        search_gaspedaal_nl(vehicle, firecrawl_api_key),
+        search_occasions_nl(vehicle, firecrawl_api_key),
     ]
     other_names = ["AutoTrack", "Gaspedaal", "Occasions"]
 
     if apify_token:
         other_tasks.append(search_marktplaats_via_apify(vehicle, apify_token))
         other_names.append("Marktplaats")
+
+    # Add Firecrawl web search as independent source
+    if firecrawl_api_key and USE_FIRECRAWL_SEARCH:
+        other_tasks.append(search_firecrawl_web(vehicle, firecrawl_api_key))
+        other_names.append("Firecrawl")
 
     print(f"[PROGRESSIVE SEARCH] Running {len(other_tasks)} non-AutoScout24 platforms...")
     other_results = await asyncio.gather(*other_tasks, return_exceptions=True)
