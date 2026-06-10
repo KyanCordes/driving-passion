@@ -1,6 +1,6 @@
-# CLAUDE.md
+# Driving Passion — Auto Import Calculator
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+**Klantstatus:** portfolio-project, live. Klant-intake in `client.md`; dit is tegelijk de git-repo van het product (zie README.md).
 
 ## Project Overview
 
