@@ -10,13 +10,8 @@ from datetime import datetime
 from typing import Optional
 import uuid
 
-# =============================================================================
-# MODAL APP SETUP
-# =============================================================================
-
 app = modal.App("driving-passion")
 
-# Define the container image with all dependencies and local modules
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("httpx", "fastapi[standard]", "curl_cffi", "firecrawl-py")
@@ -30,22 +25,9 @@ image = (
     .add_local_file("pricing_model.py", "/root/pricing_model.py")
 )
 
-# =============================================================================
-# SECRETS
-# =============================================================================
-# You need to create these secrets in Modal:
-#   modal secret create apify-secret APIFY_TOKEN=your_token
-#   modal secret create openrouter-secret OPENROUTER_API_KEY=your_key
-#   (optional) modal secret create openrouter-secret OPENROUTER_API_KEY=your_key OPENROUTER_MODEL=openai/gpt-4o
-
 apify_secret = modal.Secret.from_name("apify-secret")
 openrouter_secret = modal.Secret.from_name("openrouter-secret")
 firecrawl_secret = modal.Secret.from_name("firecrawl-secret")
-
-# =============================================================================
-# HELPER FUNCTIONS
-# =============================================================================
-
 
 def get_recommendation(margin: int, safe_margin: int) -> str:
     """Get recommendation based on margin."""
@@ -56,12 +38,6 @@ def get_recommendation(margin: int, safe_margin: int) -> str:
     if margin >= MARGIN_THRESHOLDS["consider"]:
         return "CONSIDER"
     return "NO_GO"
-
-
-# =============================================================================
-# MODAL FUNCTIONS
-# =============================================================================
-
 
 @app.function(
     image=image,
@@ -94,11 +70,10 @@ async def scrape_vehicle_fn(url: str) -> dict:
         "data": vehicle_to_dict(result.data),
     }
 
-
 @app.function(
     image=image,
     secrets=[apify_secret, firecrawl_secret],
-    timeout=120,  # Increased timeout for progressive search
+    timeout=120,
 )
 async def search_dutch_market_fn(vehicle_data: dict) -> dict:
     """
@@ -115,7 +90,6 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
     apify_token = os.environ.get("APIFY_TOKEN")
     firecrawl_api_key = os.environ.get("FIRECRAWL_API_KEY", "")
 
-    # Reconstruct VehicleData from dict
     vehicle = VehicleData(
         make=vehicle_data["make"],
         model=vehicle_data["model"],
@@ -135,7 +109,6 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
         co2_note=vehicle_data.get("co2Note", ""),
     )
 
-    # Use progressive search to find enough comparables
     comparables = await search_dutch_market_progressive(
         vehicle,
         apify_token,
@@ -144,10 +117,8 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
         firecrawl_api_key=firecrawl_api_key,
     )
 
-    # Convert to dict format for pricing model
     comparables_dict = [comparable_to_dict(c) for c in comparables]
 
-    # Extract equipment from vehicle attributes if available
     target_equipment = vehicle.features or []
     if isinstance(vehicle.attributes, dict):
         equipment_data = vehicle.attributes.get("equipment", {})
@@ -159,7 +130,6 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
                         for item in category
                     ])
 
-    # Score and normalize comparables
     scored_comparables = score_and_normalize_comparables(
         target_year=vehicle.year,
         target_mileage=vehicle.mileage_km,
@@ -168,12 +138,10 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
         min_comparables=5,
     )
 
-    # Calculate advanced market value
     market_value_data = calculate_market_value(scored_comparables)
 
     stats = get_market_stats(comparables)
 
-    # Get unique sources
     sources = list(set(c.source for c in comparables))
 
     return {
@@ -189,7 +157,6 @@ async def search_dutch_market_fn(vehicle_data: dict) -> dict:
             "equipmentAdjustment": market_value_data.get("equipment_adjustment", 0),
         },
     }
-
 
 @app.function(
     image=image,
@@ -208,7 +175,6 @@ def calculate_bpm_fn(co2_gkm: int, fuel_type: str, first_registration_date: str)
 
     return bpm_to_dict(result)
 
-
 @app.function(
     image=image,
         secrets=[openrouter_secret],
@@ -226,9 +192,8 @@ async def valuate_vehicle_fn(vehicle_data: dict, comparables: list[dict]) -> dic
     from valuation import valuate_vehicle, valuation_to_dict
 
     api_key = os.environ["OPENROUTER_API_KEY"]
-    model = os.environ.get("OPENROUTER_MODEL")  # Optional, uses default if not set
+    model = os.environ.get("OPENROUTER_MODEL")
 
-    # Reconstruct VehicleData
     vehicle = VehicleData(
         make=vehicle_data["make"],
         model=vehicle_data["model"],
@@ -248,7 +213,6 @@ async def valuate_vehicle_fn(vehicle_data: dict, comparables: list[dict]) -> dic
         co2_note=vehicle_data.get("co2Note", ""),
     )
 
-    # Reconstruct comparables
     comps = [
         DutchComparable(
             price_eur=c["price_eur"],
@@ -264,12 +228,6 @@ async def valuate_vehicle_fn(vehicle_data: dict, comparables: list[dict]) -> dic
 
     valuation = await valuate_vehicle(vehicle, comps, api_key, model)
     return valuation_to_dict(valuation)
-
-
-# =============================================================================
-# MAIN ORCHESTRATOR
-# =============================================================================
-
 
 @app.function(
     image=image,
@@ -292,7 +250,6 @@ def calculate_import_margin(url: str) -> dict:
     start_time = datetime.now()
     request_id = str(uuid.uuid4())[:8]
 
-    # Step 1: Scrape the vehicle
     scrape_result = scrape_vehicle_fn.remote(url)
 
     if not scrape_result["success"]:
@@ -304,28 +261,23 @@ def calculate_import_margin(url: str) -> dict:
 
     vehicle_data = scrape_result["data"]
 
-    # Step 2: Search Dutch market
     market_result = search_dutch_market_fn.remote(vehicle_data)
 
-    # Step 3: Calculate BPM
     bpm_result = calculate_bpm_fn.remote(
         vehicle_data["co2_gkm"],
         vehicle_data["fuelType"],
         vehicle_data["firstRegistrationDate"],
     )
 
-    # Step 4: AI Valuation
     valuation_result = valuate_vehicle_fn.remote(
         vehicle_data, market_result["comparables"]
     )
 
-    # Step 5: Calculate costs and margin
     german_price = vehicle_data["price_eur"]
     rest_bpm = bpm_result["restBPM"]
     import_costs = TOTAL_DEFAULT_IMPORT_COSTS
     total_cost = german_price + rest_bpm + import_costs
 
-    # Use advanced pricing if available, otherwise fall back to AI valuation
     if market_result.get("advancedPricing"):
         advanced_pricing = market_result["advancedPricing"]
         retail_price = advanced_pricing["estimatedValue"]
@@ -337,7 +289,6 @@ def calculate_import_margin(url: str) -> dict:
         print(f"  - Depreciation rate: {advanced_pricing['depreciationRate']}%/year")
         print(f"  - Equipment adjustment: €{advanced_pricing['equipmentAdjustment']:,}")
     else:
-        # Fallback to AI valuation
         retail_price = valuation_result["estimatedRetailPrice"]
         quick_sale_price = valuation_result["estimatedQuickSalePrice"]
         print(f"[PRICING] Using AI valuation fallback: €{retail_price:,}")
@@ -393,11 +344,9 @@ def calculate_import_margin(url: str) -> dict:
         },
     }
 
-    # Add advanced pricing data if available
     if market_result.get("advancedPricing"):
         response_data["data"]["advancedPricing"] = market_result["advancedPricing"]
 
-    # Add PHEV note if applicable
     if vehicle_data.get("isPhev"):
         co2_note = vehicle_data.get("co2Note", "")
         response_data["data"]["phevNote"] = (
@@ -407,12 +356,6 @@ def calculate_import_margin(url: str) -> dict:
         )
 
     return response_data
-
-
-# =============================================================================
-# WEB ENDPOINTS
-# =============================================================================
-
 
 @app.function(
     image=image,
@@ -452,7 +395,6 @@ def analyze(body: dict) -> dict:
 
     return calculate_import_margin.remote(url)
 
-
 @app.function(
     image=image,
         timeout=10,
@@ -470,7 +412,6 @@ def health() -> dict:
         "version": "2.0.0",
         "timestamp": datetime.now().isoformat(),
     }
-
 
 @app.function(
     image=image,
@@ -521,12 +462,6 @@ def bpm(body: dict) -> dict:
                 "message": str(e),
             },
         }
-
-
-# =============================================================================
-# LOCAL TESTING
-# =============================================================================
-
 
 @app.local_entrypoint()
 def main(url: str = ""):

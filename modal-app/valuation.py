@@ -11,22 +11,20 @@ from constants import DEFAULT_AI_MODEL
 from scrapers import VehicleData
 from dutch_market import DutchComparable
 
-
 @dataclass
 class PriceBreakdown:
     """Breakdown of how the price was determined."""
-    base_value: int  # Basiswaarde obv vergelijkbare auto's
-    mileage_adjustment: int  # Correctie voor kilometerstand
-    options_adjustment: int  # Correctie voor opties/uitrusting
-    condition_adjustment: int  # Correctie voor staat/leeftijd
-    market_adjustment: int  # Correctie voor marktomstandigheden
-    explanation: str  # Uitleg per onderdeel
+    base_value: int
+    mileage_adjustment: int
+    options_adjustment: int
+    condition_adjustment: int
+    market_adjustment: int
+    explanation: str
 
     def total(self) -> int:
         return (self.base_value + self.mileage_adjustment +
                 self.options_adjustment + self.condition_adjustment +
                 self.market_adjustment)
-
 
 @dataclass
 class Valuation:
@@ -45,7 +43,6 @@ class Valuation:
         if self.cons is None:
             self.cons = []
 
-
 def build_valuation_prompt(vehicle: VehicleData, comparables: list[DutchComparable]) -> str:
     """
     Build the prompt for AI valuation.
@@ -57,7 +54,6 @@ def build_valuation_prompt(vehicle: VehicleData, comparables: list[DutchComparab
     Returns:
         Prompt string
     """
-    # Format comparables
     comp_text = ""
     for i, comp in enumerate(comparables[:10], 1):
         comp_text += f"{i}. {comp.title} - €{comp.price_eur:,} - {comp.mileage_km:,} km"
@@ -68,14 +64,12 @@ def build_valuation_prompt(vehicle: VehicleData, comparables: list[DutchComparab
     if not comp_text:
         comp_text = "Geen vergelijkbare auto's gevonden op de Nederlandse markt.\n"
 
-    # Format features
     features_text = ""
     if vehicle.features:
         features_text = "\n".join(f"- {f}" for f in vehicle.features[:20])
     else:
         features_text = "Geen specifieke opties bekend"
 
-    # Add PHEV context if applicable
     phev_context = ""
     if getattr(vehicle, 'is_phev', False):
         phev_context = """
@@ -139,7 +133,6 @@ Antwoord ALLEEN in dit exacte JSON formaat:
 
     return prompt
 
-
 async def call_openrouter(
     prompt: str,
     api_key: str,
@@ -189,14 +182,12 @@ async def call_openrouter(
         result = response.json()
         content = result["choices"][0]["message"]["content"]
 
-        # Extract JSON from response (handle markdown code blocks)
         if "```json" in content:
             content = content.split("```json")[1].split("```")[0]
         elif "```" in content:
             content = content.split("```")[1].split("```")[0]
 
         return json.loads(content.strip())
-
 
 async def valuate_vehicle(
     vehicle: VehicleData,
@@ -221,7 +212,6 @@ async def valuate_vehicle(
     try:
         result = await call_openrouter(prompt, api_key, model)
 
-        # Parse price breakdown if present
         price_breakdown = None
         if "priceBreakdown" in result:
             pb = result["priceBreakdown"]
@@ -247,7 +237,6 @@ async def valuate_vehicle(
     except Exception as e:
         print(f"Valuation error: {e}")
 
-        # Fallback: use market average if available
         if comparables:
             prices = [c.price_eur for c in comparables]
             avg_price = sum(prices) // len(prices)
@@ -258,14 +247,12 @@ async def valuate_vehicle(
                 reasoning="AI taxatie mislukt, geschat op basis van marktgemiddelde.",
             )
         else:
-            # Last resort: estimate based on German price + markup
             return Valuation(
                 estimated_retail_price=int(vehicle.price_eur * 1.15),
                 estimated_quick_sale_price=int(vehicle.price_eur * 1.05),
                 confidence=0.2,
                 reasoning="Geen marktdata beschikbaar, ruwe schatting op basis van Duitse prijs.",
             )
-
 
 def valuation_to_dict(valuation: Valuation) -> dict:
     """Convert Valuation to dictionary for JSON serialization."""
@@ -278,7 +265,6 @@ def valuation_to_dict(valuation: Valuation) -> dict:
         "cons": valuation.cons,
     }
 
-    # Add price breakdown if available
     if valuation.price_breakdown:
         pb = valuation.price_breakdown
         result["priceBreakdown"] = {

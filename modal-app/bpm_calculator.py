@@ -13,7 +13,6 @@ from constants import (
 )
 from utils import calculate_vehicle_age_months, normalize_fuel_type
 
-
 @dataclass
 class BPMResult:
     """Result of BPM calculation."""
@@ -24,14 +23,12 @@ class BPMResult:
     vehicle_age_months: int
     co2_gkm: int
     fuel_type: str
-    # Keuzerecht fields
     regime_year: int = 2026
     regime_label: str = "2026 (WLTP)"
     regime_verified: bool = True
-    bpm_2026_regime: float = 0  # BPM under 2026 regime for comparison
-    regime_savings: float = 0  # Savings vs 2026 regime
-    pre_wltp_note: str = ""  # Note for pre-July 2020 cars about NEDC optimization
-
+    bpm_2026_regime: float = 0
+    regime_savings: float = 0
+    pre_wltp_note: str = ""
 
 def calculate_gross_bpm(co2_gkm: int) -> float:
     """
@@ -45,7 +42,6 @@ def calculate_gross_bpm(co2_gkm: int) -> float:
     """
     return _calculate_gross_bpm_for_brackets(co2_gkm, CO2_BRACKETS)
 
-
 def _calculate_gross_bpm_for_brackets(co2_gkm: int, brackets: list) -> float:
     """Calculate gross BPM using a specific set of CO2 brackets."""
     for bracket in brackets:
@@ -53,11 +49,9 @@ def _calculate_gross_bpm_for_brackets(co2_gkm: int, brackets: list) -> float:
             bpm = (co2_gkm - bracket["threshold"]) * bracket["rate"] + bracket["base"]
             return round(bpm, 2)
 
-    # If beyond all brackets, use the last bracket
     last_bracket = brackets[-1]
     bpm = (co2_gkm - last_bracket["threshold"]) * last_bracket["rate"] + last_bracket["base"]
     return round(bpm, 2)
-
 
 def calculate_diesel_surcharge(co2_gkm: int, fuel_type: str) -> float:
     """
@@ -75,7 +69,6 @@ def calculate_diesel_surcharge(co2_gkm: int, fuel_type: str) -> float:
         DIESEL_SURCHARGE_THRESHOLD, DIESEL_SURCHARGE_SUBTRACT, DIESEL_SURCHARGE_RATE
     )
 
-
 def _calculate_diesel_surcharge_for_regime(
     co2_gkm: int, fuel_type: str,
     threshold: int, subtract: int, rate: float
@@ -89,7 +82,6 @@ def _calculate_diesel_surcharge_for_regime(
 
     excess_grams = co2_gkm - subtract
     return round(excess_grams * rate, 2)
-
 
 def get_depreciation_percentage(age_months: int) -> float:
     """
@@ -111,7 +103,6 @@ def get_depreciation_percentage(age_months: int) -> float:
     last_bracket = DEPRECIATION_TABLE[-1]
     return min(last_bracket["base_percentage"] + (12 * last_bracket["monthly_addition"]), 100.0)
 
-
 def _calculate_bpm_for_regime(co2_gkm: int, fuel_type: str, regime: dict) -> tuple:
     """
     Calculate gross BPM + diesel surcharge for a specific historical regime.
@@ -119,7 +110,6 @@ def _calculate_bpm_for_regime(co2_gkm: int, fuel_type: str, regime: dict) -> tup
     Returns:
         Tuple of (gross_bpm, diesel_surcharge, total_gross)
     """
-    # EV exemption: pre-2025 EVs pay €0 BPM
     if fuel_type == "electric" and regime.get("ev_exempt", False):
         return (0, 0, 0)
 
@@ -131,7 +121,6 @@ def _calculate_bpm_for_regime(co2_gkm: int, fuel_type: str, regime: dict) -> tup
     total_gross = gross_bpm + diesel_surcharge
     return (gross_bpm, diesel_surcharge, total_gross)
 
-
 def _get_applicable_regimes(first_registration_date: datetime) -> list:
     """
     Get all applicable regimes for the keuzerecht based on the DET date.
@@ -139,12 +128,9 @@ def _get_applicable_regimes(first_registration_date: datetime) -> list:
     """
     det_year = first_registration_date.year
 
-    # For pre-2020 cars: oldest available WLTP regime is 2020 H2
-    # For 2020+ cars: start from DET year
     start_year = max(det_year, 2020)
 
     return [r for r in HISTORICAL_BPM_REGIMES if r["year"] >= start_year]
-
 
 def calculate_bpm(
     co2_gkm: int,
@@ -169,12 +155,10 @@ def calculate_bpm(
     age_months = calculate_vehicle_age_months(first_registration_date)
     depreciation = get_depreciation_percentage(age_months)
 
-    # Calculate BPM under 2026 regime (for comparison)
     regime_2026 = next(r for r in HISTORICAL_BPM_REGIMES if r["year"] == 2026)
     _, _, total_gross_2026 = _calculate_bpm_for_regime(co2_gkm, normalized_fuel, regime_2026)
     rest_bpm_2026 = round(total_gross_2026 * (1 - depreciation / 100), 2)
 
-    # Find optimal regime (lowest BPM)
     applicable_regimes = _get_applicable_regimes(first_registration_date)
 
     best_regime = None
@@ -192,20 +176,16 @@ def calculate_bpm(
             best_diesel_surcharge = diesel_surcharge
             best_regime = regime
 
-    # Fallback to 2026 if no regime found (shouldn't happen)
     if best_regime is None:
         best_regime = regime_2026
         best_gross_bpm = total_gross_2026
         best_diesel_surcharge = 0
         best_total_gross = total_gross_2026
 
-    # Calculate rest BPM with optimal regime
     rest_bpm = round(best_total_gross * (1 - depreciation / 100), 2)
 
-    # Savings vs 2026 regime
     regime_savings = round(rest_bpm_2026 - rest_bpm, 2)
 
-    # Note for pre-WLTP cars
     det_year = first_registration_date.year
     pre_wltp_note = ""
     if det_year < 2020 or (det_year == 2020 and first_registration_date.month < 7):
@@ -231,7 +211,6 @@ def calculate_bpm(
         pre_wltp_note=pre_wltp_note,
     )
 
-
 def bpm_to_dict(result: BPMResult) -> dict:
     """Convert BPMResult to dictionary for JSON serialization."""
     d = {
@@ -242,7 +221,6 @@ def bpm_to_dict(result: BPMResult) -> dict:
         "vehicleAgeMonths": result.vehicle_age_months,
         "co2_gkm": result.co2_gkm,
         "fuelType": result.fuel_type,
-        # Keuzerecht info
         "regimeYear": result.regime_year,
         "regimeLabel": result.regime_label,
         "regimeVerified": result.regime_verified,

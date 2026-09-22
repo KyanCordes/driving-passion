@@ -15,7 +15,6 @@ from utils import extract_model_variant
 from constants import APIFY_ACTORS, USE_FIRECRAWL_FALLBACK, USE_FIRECRAWL_SEARCH
 from user_agents import get_random_headers, get_random_user_agent
 
-
 def _get_dutch_headers(referer: str = "") -> dict:
     """Get randomized browser headers with Dutch language preference."""
     headers = get_random_headers()
@@ -23,7 +22,6 @@ def _get_dutch_headers(referer: str = "") -> dict:
     if referer:
         headers["Referer"] = referer
     return headers
-
 
 async def _curl_cffi_get(url: str, referer: str = "") -> str:
     """
@@ -49,7 +47,6 @@ async def _curl_cffi_get(url: str, referer: str = "") -> str:
             raise Exception(f"HTTP {response.status_code} for {url}")
         return response.text
 
-
 async def _firecrawl_get(url: str, firecrawl_api_key: str) -> str:
     """
     Fetch URL using Firecrawl API. Used as fallback when direct HTTP/curl_cffi fails.
@@ -65,7 +62,6 @@ async def _firecrawl_get(url: str, firecrawl_api_key: str) -> str:
         raise Exception("Firecrawl returned no HTML content")
     print(f"[FIRECRAWL FALLBACK] Got HTML, length: {len(html)}")
     return html
-
 
 async def search_firecrawl_web(
     vehicle: "VehicleData",
@@ -102,7 +98,6 @@ async def search_firecrawl_web(
             if not markdown or not result_url:
                 continue
 
-            # Skip non-Dutch car platforms and generic pages
             if not any(domain in result_url for domain in [
                 "autoscout24.nl", "autotrack.nl", "gaspedaal.nl",
                 "occasions.nl", "marktplaats.nl", "autowereld.nl",
@@ -110,11 +105,9 @@ async def search_firecrawl_web(
             ]):
                 continue
 
-            # Parse individual listings from markdown
             parsed = _parse_firecrawl_markdown_listings(markdown, result_url)
             comparables.extend(parsed)
 
-        # Filter by vehicle specs
         filtered = _filter_firecrawl_results(comparables, vehicle)
         print(f"[FIRECRAWL SEARCH] Found {len(filtered)} comparables (from {len(comparables)} parsed)")
         return filtered
@@ -123,7 +116,6 @@ async def search_firecrawl_web(
         print(f"[FIRECRAWL SEARCH] Error: {e}")
         return []
 
-
 def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
     """
     Parse vehicle listings from Firecrawl markdown content.
@@ -131,14 +123,11 @@ def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
     """
     comparables = []
 
-    # Split markdown into sections that look like individual listings
-    # Common patterns: price followed by details
     price_pattern = re.compile(r'€\s*([\d.]+(?:,\d+)?)')
     mileage_pattern = re.compile(r'([\d.]+)\s*km\b', re.IGNORECASE)
-    year_pattern = re.compile(r'\b(\d{2})/(\d{4})\b')  # MM/YYYY format
+    year_pattern = re.compile(r'\b(\d{2})/(\d{4})\b')
     url_pattern = re.compile(r'\[.*?\]\((https?://[^\s)]+)\)')
 
-    # Find all prices in the markdown
     prices = list(price_pattern.finditer(markdown))
 
     for price_match in prices:
@@ -151,25 +140,22 @@ def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
         if price < 1000 or price > 500000:
             continue
 
-        # Look in the surrounding context (500 chars before and after the price)
         start = max(0, price_match.start() - 500)
         end = min(len(markdown), price_match.end() + 500)
         context = markdown[start:end]
 
-        # Extract mileage from context
         mileage = 0
         mileage_matches = mileage_pattern.findall(context)
         for m_str in mileage_matches:
             m_clean = m_str.replace('.', '')
             try:
                 m_val = int(m_clean)
-                if 1000 < m_val < 500000:  # Reasonable km range
+                if 1000 < m_val < 500000:
                     mileage = m_val
                     break
             except ValueError:
                 continue
 
-        # Extract year from context
         year = 0
         year_matches = year_pattern.findall(context)
         for month_str, year_str in year_matches:
@@ -181,7 +167,6 @@ def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
             except ValueError:
                 continue
 
-        # Extract listing URL from context, fall back to source URL
         listing_url = source_url
         url_matches = url_pattern.findall(context)
         for u in url_matches:
@@ -189,7 +174,6 @@ def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
                 listing_url = u
                 break
 
-        # Extract title from context (first line or bold text)
         title = ""
         title_match = re.search(r'\*\*([^*]+)\*\*', context)
         if title_match:
@@ -208,17 +192,14 @@ def _parse_firecrawl_markdown_listings(markdown: str, source_url: str) -> list:
 
     return comparables
 
-
 def _filter_firecrawl_results(
     comparables: list, vehicle: "VehicleData"
 ) -> list:
     """Filter Firecrawl results to match target vehicle specs."""
     filtered = []
     for comp in comparables:
-        # Year filter: ±5 years
         if comp.year and abs(comp.year - vehicle.year) > 5:
             continue
-        # Mileage filter: ±50%
         if comp.mileage_km:
             min_km = int(vehicle.mileage_km * 0.5)
             max_km = int(vehicle.mileage_km * 1.5)
@@ -226,7 +207,6 @@ def _filter_firecrawl_results(
                 continue
         filtered.append(comp)
     return filtered
-
 
 @dataclass
 class DutchComparable:
@@ -238,14 +218,13 @@ class DutchComparable:
     listing_url: str = ""
     source: str = "autoscout24"
     location: str = ""
-    equipment: list = None  # List of equipment/features
-    fuel_type: str = ""  # For better matching
-    transmission: str = ""  # For better matching
+    equipment: list = None
+    fuel_type: str = ""
+    transmission: str = ""
 
     def __post_init__(self):
         if self.equipment is None:
             self.equipment = []
-
 
 @dataclass
 class MarketStats:
@@ -255,7 +234,6 @@ class MarketStats:
     min_price: int
     max_price: int
     median_price: float
-
 
 def extract_base_model_name(model: str) -> str:
     """
@@ -276,11 +254,9 @@ def extract_base_model_name(model: str) -> str:
     if not parts:
         return model
 
-    # Keep collecting parts until we hit engine specs, fuel type, or body style indicators
     engine_indicators = ['tdi', 'tsi', 'tfsi', 'fsi', 'cdi', 'cgi', 'hdi', 'dci',
                         'cdti', 'jtd', 'mjet', 'bluehdi', 'crdi']
 
-    # Body style variants that should be excluded from base model name
     body_styles = ['sportback', 'sedan', 'saloon', 'wagon', 'estate', 'touring',
                    'avant', 'kombi', 'coupe', 'cabrio', 'cabriolet', 'convertible',
                    'roadster', 'limousine', 'hatchback', 'suv', 'van']
@@ -288,22 +264,17 @@ def extract_base_model_name(model: str) -> str:
     base_parts = []
     for part in parts:
         part_lower = part.lower()
-        # Stop if we see engine size like "2.0" or "1.6"
         if '.' in part and any(c.isdigit() for c in part):
             break
-        # Stop if we see fuel type indicators
         if part_lower in engine_indicators:
             break
-        # Stop if we see body style variants
         if part_lower in body_styles:
             break
-        # Stop if it looks like just a number (displacement without dot)
         if part.isdigit() and len(part) <= 2:
             break
         base_parts.append(part)
 
     return " ".join(base_parts) if base_parts else parts[0]
-
 
 def build_autoscout24_search_url(
     vehicle: VehicleData,
@@ -327,30 +298,23 @@ def build_autoscout24_search_url(
     """
     base_url = "https://www.autoscout24.nl/lst"
 
-    # Normalize make for URL
     make = vehicle.make.lower().replace(" ", "-")
 
-    # Extract just base model name for URL path (AutoScout24 doesn't accept engine specs in path)
     base_model_name = extract_base_model_name(vehicle.model)
     model_path = base_model_name.lower().replace(" ", "-")
 
-    # Build path with base model only
     path = f"/{make}/{model_path}"
 
-    # Build query parameters
     params = []
 
-    # Year range
     params.append(f"fregfrom={vehicle.year - year_delta}")
     params.append(f"fregto={vehicle.year + year_delta}")
 
-    # Mileage range
     min_km = int(vehicle.mileage_km * (1 - km_percent))
     max_km = int(vehicle.mileage_km * (1 + km_percent))
     params.append(f"kmfrom={min_km}")
     params.append(f"kmto={max_km}")
 
-    # Fuel type mapping (optional)
     if include_fuel:
         fuel_map = {
             "petrol": "B",
@@ -362,7 +326,6 @@ def build_autoscout24_search_url(
         if vehicle.fuel_type in fuel_map:
             params.append(f"fuel={fuel_map[vehicle.fuel_type]}")
 
-    # Transmission mapping (optional)
     if include_transmission:
         trans_map = {
             "automatic": "A",
@@ -371,17 +334,14 @@ def build_autoscout24_search_url(
         if vehicle.transmission in trans_map:
             params.append(f"gear={trans_map[vehicle.transmission]}")
 
-    # Sort by price
     params.append("sort=price")
     params.append("desc=0")
 
-    # Country: Netherlands
     params.append("cy=NL")
 
     query = "&".join(params)
     url = f"{base_url}{path}?{query}"
     return url
-
 
 def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
     """
@@ -397,7 +357,6 @@ def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
     """
     comparables = []
 
-    # Find __NEXT_DATA__ script
     match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.DOTALL)
 
     if not match:
@@ -410,19 +369,16 @@ def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
 
         for listing in listings:
             try:
-                # Price is in tracking.price or parse from price.priceFormatted
                 tracking = listing.get("tracking", {})
                 price = 0
                 if tracking.get("price"):
                     price = int(tracking["price"])
                 else:
-                    # Fallback: parse from priceFormatted like "€ 29.750"
                     price_str = listing.get("price", {}).get("priceFormatted", "")
                     if price_str:
                         price_clean = re.sub(r'[^\d]', '', price_str)
                         price = int(price_clean) if price_clean else 0
 
-                # Mileage is in tracking.mileage or vehicle.mileageInKm
                 mileage = 0
                 if tracking.get("mileage"):
                     mileage = int(tracking["mileage"])
@@ -431,7 +387,6 @@ def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
                     mileage_clean = re.sub(r'[^\d]', '', str(mileage_str))
                     mileage = int(mileage_clean) if mileage_clean else 0
 
-                # Year is in tracking.firstRegistration like "06-2022"
                 year = 0
                 first_reg = tracking.get("firstRegistration", "")
                 if first_reg:
@@ -439,14 +394,12 @@ def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
                     if year_match:
                         year = int(year_match.group(1))
 
-                # Build title from vehicle info
                 vehicle_info = listing.get("vehicle", {})
                 make = vehicle_info.get("make", "")
                 model = vehicle_info.get("model", "")
                 variant = vehicle_info.get("modelVersionInput", "")
                 title = f"{make} {model} {variant}".strip()
 
-                # Get listing ID and URL
                 listing_id = listing.get("id", "")
                 listing_url = listing.get("url", "")
                 if listing_url and not listing_url.startswith("http"):
@@ -454,7 +407,6 @@ def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
                 elif listing_id and not listing_url:
                     listing_url = f"https://www.autoscout24.nl/aanbod/{listing_id}"
 
-                # Location
                 location = listing.get("location", {}).get("city", "")
 
                 if price > 0:
@@ -476,7 +428,6 @@ def parse_autoscout24_search_results(html: str) -> list[DutchComparable]:
 
     return comparables
 
-
 def build_marktplaats_search_url(vehicle: VehicleData) -> str:
     """
     Build Marktplaats search URL for comparable vehicles.
@@ -489,11 +440,8 @@ def build_marktplaats_search_url(vehicle: VehicleData) -> str:
     Returns:
         Search URL string for Marktplaats auto's
     """
-    # Marktplaats uses brand as subcategory: /l/auto-s/bmw/
-    # Normalize make for URL path
     make_url = vehicle.make.lower().replace(" ", "-").replace("ë", "e").replace("ö", "o")
 
-    # Handle special brand names
     brand_mapping = {
         "mercedes-benz": "mercedes-benz",
         "volkswagen": "volkswagen",
@@ -505,20 +453,15 @@ def build_marktplaats_search_url(vehicle: VehicleData) -> str:
 
     base_url = f"https://www.marktplaats.nl/l/auto-s/{make_url}/"
 
-    # Get base model for search query (without body styles)
     base_model = extract_base_model_name(vehicle.model)
 
-    # Build query parameters
     params = []
 
-    # Search query - include make + model for precision since Marktplaats
-    # search can be imprecise with just model name
     search_query = f"{vehicle.make} {base_model}"
     params.append(f"q={search_query.replace(' ', '+')}")
 
     query = "&".join(params)
     return f"{base_url}?{query}"
-
 
 async def search_marktplaats_via_apify(
     vehicle: VehicleData,
@@ -541,8 +484,6 @@ async def search_marktplaats_via_apify(
 
     async with httpx.AsyncClient() as client:
         try:
-            # Start the actor run
-            # Note: ivanvs~marktplaats-scraper expects "urls" with objects and "maxRecords"
             run_response = await client.post(
                 f"https://api.apify.com/v2/acts/{actor_id}/runs",
                 params={"token": apify_token},
@@ -556,7 +497,6 @@ async def search_marktplaats_via_apify(
             run_data = run_response.json()
             run_id = run_data["data"]["id"]
 
-            # Wait for completion (max 90 seconds - Marktplaats actor can be slow)
             for _ in range(45):
                 await asyncio.sleep(2)
 
@@ -577,7 +517,6 @@ async def search_marktplaats_via_apify(
                 print("Marktplaats scraper timed out")
                 return []
 
-            # Get results
             dataset_id = status_data["data"]["defaultDatasetId"]
             results_response = await client.get(
                 f"https://api.apify.com/v2/datasets/{dataset_id}/items",
@@ -587,48 +526,34 @@ async def search_marktplaats_via_apify(
             results_response.raise_for_status()
             results = results_response.json()
 
-            # Parse and filter results to match vehicle make/model
             comparables = parse_marktplaats_results(results)
 
-            # Filter by make (case insensitive)
             make_lower = vehicle.make.lower()
-            # Get base model for matching (without body styles like "Sedan", "Wagon", etc.)
             base_model = extract_base_model_name(vehicle.model)
             model_lower = base_model.lower()
 
             filtered = []
             for comp in comparables:
                 title_lower = comp.title.lower()
-                # Must contain the make
                 if make_lower not in title_lower:
                     continue
 
-                # More lenient model matching to avoid filtering out valid matches
-                # For BMW 330, accept: 330, 330i, 330d, 330e, 330xi, 330xd, etc.
-                # Strategy: Match base model number, allow engine/drivetrain suffixes
-
                 matched = False
 
-                # Extract just the numeric part of the model (e.g., "330" from "330 Sedan")
                 model_numeric = re.search(r'\d+', model_lower)
 
                 if model_numeric:
                     base_number = model_numeric.group()
 
-                    # Check if base number appears in title with word boundary
-                    # This matches "330", "330i", "330d", "330xi" but not "3300" or "1330"
                     pattern = r'\b' + re.escape(base_number) + r'[a-z]{0,3}\b'
                     if re.search(pattern, title_lower):
                         matched = True
                     elif len(base_number) == 3:
-                        # Fallback: match series designation (e.g., "440" -> "4 serie")
-                        # BMW uses 3-digit numbers where first digit = series: 320->3, 440->4, 520->5
                         series_digit = base_number[0]
                         series_pattern = r'\b' + re.escape(series_digit) + r'[\s-]?(?:serie[s]?|reeks)\b'
                         if re.search(series_pattern, title_lower):
                             matched = True
                 else:
-                    # No numeric model (e.g., "A3" or "Golf"), use exact/prefix matching
                     model_tokens = model_lower.split()
                     if model_tokens:
                         first_token = model_tokens[0]
@@ -646,7 +571,6 @@ async def search_marktplaats_via_apify(
             print(f"Error searching Marktplaats via Apify: {e}")
             return []
 
-
 def parse_marktplaats_results(results: list) -> list[DutchComparable]:
     """
     Parse Marktplaats results from ivanvs~marktplaats-scraper Apify actor.
@@ -661,35 +585,28 @@ def parse_marktplaats_results(results: list) -> list[DutchComparable]:
 
     for item in results:
         try:
-            # Skip non-car ads
             if not item.get("isCarAd", False):
                 continue
 
-            # Extract price from price.priceCents (in cents, divide by 100)
             price_obj = item.get("price", {})
             if isinstance(price_obj, dict):
                 price_cents = price_obj.get("priceCents", 0)
                 price = int(price_cents) // 100 if price_cents else 0
             else:
-                # Fallback for other formats
                 price_clean = re.sub(r'[^\d]', '', str(price_obj))
                 price = int(price_clean) if price_clean else 0
 
-            # Skip if no valid price
             if price <= 0 or price > 500000:
                 continue
 
-            # Extract mileage from attributes.mileage (string like "216.000")
             attrs = item.get("attributes", {})
             mileage_raw = attrs.get("mileage", "0")
             if isinstance(mileage_raw, str):
-                # Remove dots and other non-digits (e.g., "216.000" -> 216000)
                 mileage_clean = re.sub(r'[^\d]', '', mileage_raw)
                 mileage = int(mileage_clean) if mileage_clean else 0
             else:
                 mileage = int(mileage_raw or 0)
 
-            # Extract year from constructionYear at top level
             year_raw = item.get("constructionYear") or attrs.get("constructionYear", "0")
             if isinstance(year_raw, str):
                 year_match = re.search(r'\d{4}', year_raw)
@@ -697,18 +614,14 @@ def parse_marktplaats_results(results: list) -> list[DutchComparable]:
             else:
                 year = int(year_raw or 0)
 
-            # Extract title and URL
             title = item.get("title", "")
             listing_url = item.get("url", "")
 
-            # Build title from brand/model if not available
             if not title:
                 brand = item.get("brand", "")
                 model = item.get("model", "")
                 title = f"{brand} {model}".strip()
 
-            # Location is not directly available in seller info,
-            # but we can try to extract from description or leave empty
             location = ""
 
             comparables.append(DutchComparable(
@@ -727,7 +640,6 @@ def parse_marktplaats_results(results: list) -> list[DutchComparable]:
 
     return comparables
 
-
 def _model_to_series(make: str, model: str) -> str:
     """
     Convert specific model variants to series names for platforms like AutoTrack/Gaspedaal.
@@ -739,23 +651,16 @@ def _model_to_series(make: str, model: str) -> str:
     model_lower = model.lower().strip()
 
     if make_lower == "bmw":
-        # BMW 3-digit numeric models: 118->1-serie, 320->3-serie, 440->4-serie, etc.
         m = re.match(r'^(\d)\d{2}', model_lower)
         if m:
             return f"{m.group(1)}-serie"
 
     if make_lower in ("mercedes-benz", "mercedes"):
-        # Mercedes letter+number models: C200->C-klasse, E220->E-klasse, etc.
         m = re.match(r'^([a-z])\s?\d', model_lower)
         if m:
             return f"{m.group(1).upper()}-klasse"
 
     return model
-
-
-# =============================================================================
-# AUTOTRACK.NL SCRAPER
-# =============================================================================
 
 def build_autotrack_search_url(vehicle: VehicleData) -> str:
     """
@@ -772,24 +677,18 @@ def build_autotrack_search_url(vehicle: VehicleData) -> str:
     """
     base_url = "https://www.autotrack.nl/aanbod"
 
-    # Normalize make for URL
     make = vehicle.make.lower().replace(" ", "-")
 
-    # Extract base model and convert to series name for URL path
     base_model_name = extract_base_model_name(vehicle.model)
     series_name = _model_to_series(vehicle.make, base_model_name)
     model_path = series_name.lower().replace(" ", "-")
 
-    # Build path: /aanbod/merk/{make}/model/{model}
     path = f"/merk/{make}/model/{model_path}"
 
-    # AutoTrack doesn't support URL query parameters for filtering
-    # We'll fetch all results and filter client-side in the parser
     url = f"{base_url}{path}"
     print(f"[AUTOTRACK] Search URL: {url}")
     print(f"[AUTOTRACK] Will filter client-side: year={vehicle.year}±1, km={vehicle.mileage_km}±20%, fuel={vehicle.fuel_type}, trans={vehicle.transmission}")
     return url
-
 
 def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
     """
@@ -806,7 +705,6 @@ def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
     """
     comparables = []
 
-    # Extract JSON-LD with id="srp-item-list-schema"
     match = re.search(
         r'<script type="application/ld\+json" id="srp-item-list-schema"[^>]*>(.*?)</script>',
         html,
@@ -823,17 +721,13 @@ def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
 
         for list_item in items:
             try:
-                # Each list item has an 'item' key with the actual car data
                 item = list_item.get("item", {})
 
-                # Brand and Model
                 brand = item.get("brand", "")
                 model = item.get("model", "")
 
-                # Title (includes all details)
                 title = item.get("name", f"{brand} {model}").replace(" | AutoTrack", "").strip()
 
-                # Year from vehicleModelDate or productionDate
                 year = 0
                 year_str = item.get("vehicleModelDate") or item.get("productionDate", "")
                 if year_str:
@@ -841,25 +735,21 @@ def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
                     if year_match:
                         year = int(year_match.group(1))
 
-                # Mileage from mileageFromOdometer
                 mileage = 0
                 mileage_obj = item.get("mileageFromOdometer", {})
                 if isinstance(mileage_obj, dict):
                     mileage = int(mileage_obj.get("value", 0))
 
-                # Price from offers.price
                 price = 0
                 offers = item.get("offers", {})
                 if isinstance(offers, dict):
                     price_str = offers.get("price", "0")
                     price = int(price_str) if price_str else 0
 
-                # URL
                 listing_url = item.get("url", "")
                 if listing_url and not listing_url.startswith("http"):
                     listing_url = f"https://www.autotrack.nl{listing_url}"
 
-                # Location from offers.seller.address
                 location = ""
                 seller = offers.get("seller", {})
                 if isinstance(seller, dict):
@@ -867,7 +757,6 @@ def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
                     if isinstance(address, dict):
                         location = address.get("addressLocality", "")
 
-                # Validate and add
                 if 0 < price < 500000:
                     comparables.append(DutchComparable(
                         price_eur=price,
@@ -888,7 +777,6 @@ def parse_autotrack_search_results(html: str) -> list[DutchComparable]:
         print(f"[AUTOTRACK] JSON decode error: {e}")
 
     return comparables
-
 
 async def search_autotrack_nl(
     vehicle: VehicleData, firecrawl_api_key: str = ""
@@ -916,10 +804,8 @@ async def search_autotrack_nl(
     if not html:
         return []
 
-    # Parse all results
     all_results = parse_autotrack_search_results(html)
 
-    # Wide filter: ±5 years, ±50% km (progressive search narrows further)
     filtered = []
     min_km = int(vehicle.mileage_km * 0.5)
     max_km = int(vehicle.mileage_km * 1.5)
@@ -933,11 +819,6 @@ async def search_autotrack_nl(
 
     print(f"[AUTOTRACK] Filtered to {len(filtered)} results (from {len(all_results)} total) matching year={vehicle.year}±5, km={vehicle.mileage_km}±50%")
     return filtered
-
-
-# =============================================================================
-# GASPEDAAL.NL SCRAPER
-# =============================================================================
 
 def build_gaspedaal_search_url(vehicle: VehicleData) -> str:
     """
@@ -955,17 +836,14 @@ def build_gaspedaal_search_url(vehicle: VehicleData) -> str:
     Returns:
         Search URL string
     """
-    # Normalize make and convert model to series name for URL
     make = vehicle.make.lower().replace(" ", "-")
     base_model = extract_base_model_name(vehicle.model)
     series_name = _model_to_series(vehicle.make, base_model)
     model = series_name.lower().replace(" ", "-")
 
-    # Build URL: /make/model
     url = f"https://www.gaspedaal.nl/{make}/{model}"
     print(f"[GASPEDAAL] Search URL: {url}")
     return url
-
 
 def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
     """
@@ -981,45 +859,38 @@ def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
     """
     comparables = []
 
-    # Try JSON-LD ItemList structure (similar to AutoTrack)
     json_ld_matches = re.findall(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', html, re.DOTALL)
 
     for json_ld_str in json_ld_matches:
         try:
             data = json.loads(json_ld_str)
 
-            # Check if this is an ItemList
             if data.get("@type") == "ItemList":
                 items = data.get("itemListElement", [])
                 print(f"[GASPEDAAL] Found ItemList with {len(items)} items")
 
                 for list_item in items:
                     try:
-                        # Get the actual item (Car/Product)
                         item = list_item.get("item", {})
                         item_type = item.get("@type", [])
 
-                        # Check if it's a Car or Product
                         if not isinstance(item_type, list):
                             item_type = [item_type]
 
                         if "Car" not in item_type and "Product" not in item_type:
                             continue
 
-                        # Extract brand and model
                         brand = item.get("brand", "")
                         if isinstance(brand, dict):
                             brand = brand.get("name", "")
                         model = item.get("model", "")
                         name = item.get("name", "")
 
-                        # Build title
                         if name:
                             title = name
                         else:
                             title = f"{brand} {model}".strip()
 
-                        # Extract mileage
                         mileage = 0
                         mileage_obj = item.get("mileageFromOdometer", {})
                         if isinstance(mileage_obj, dict):
@@ -1029,7 +900,6 @@ def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
                             except (ValueError, TypeError):
                                 mileage = 0
 
-                        # Extract year from productionDate
                         year = 0
                         prod_date = item.get("productionDate", "")
                         if prod_date:
@@ -1037,23 +907,19 @@ def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
                             if year_match:
                                 year = int(year_match.group(1))
 
-                        # Extract price
                         price = 0
                         offers = item.get("offers", {})
                         if isinstance(offers, dict):
                             price_value = offers.get("price", "0")
                             try:
-                                # Handle both string and numeric prices
                                 price = int(float(str(price_value)))
                             except (ValueError, TypeError):
                                 price = 0
 
-                        # Extract URL
                         listing_url = item.get("url", "")
                         if listing_url and not listing_url.startswith("http"):
                             listing_url = f"https://www.gaspedaal.nl{listing_url}"
 
-                        # Only add valid results
                         if title and 0 < price < 500000:
                             comparables.append(DutchComparable(
                                 price_eur=price,
@@ -1069,7 +935,6 @@ def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
                         print(f"[GASPEDAAL] Error parsing item: {e}")
                         continue
 
-                # If we found items, return them
                 if comparables:
                     print(f"[GASPEDAAL] Parsed {len(comparables)} comparables from ItemList")
                     return comparables
@@ -1080,7 +945,6 @@ def parse_gaspedaal_search_results(html: str) -> list[DutchComparable]:
 
     print(f"[GASPEDAAL] Found {len(comparables)} comparables")
     return comparables
-
 
 async def search_gaspedaal_nl(
     vehicle: VehicleData, firecrawl_api_key: str = ""
@@ -1095,26 +959,21 @@ async def search_gaspedaal_nl(
     try:
         html = await _curl_cffi_get(search_url, referer="https://www.gaspedaal.nl/")
 
-        # Parse all results
         all_results = parse_gaspedaal_search_results(html)
 
-        # Wide filter: ±5 years, ±50% km (progressive search narrows further)
         filtered = []
         min_km = int(vehicle.mileage_km * 0.5)
         max_km = int(vehicle.mileage_km * 1.5)
 
-        # Extract base model for matching (without body styles)
         base_model = extract_base_model_name(vehicle.model)
         make_lower = vehicle.make.lower()
         model_lower = base_model.lower()
 
         for comp in all_results:
-            # Brand/model filter
             title_lower = comp.title.lower()
             if make_lower not in title_lower:
                 continue
 
-            # Check if model matches
             model_matched = False
             model_numeric = re.search(r'\d+', model_lower)
             if model_numeric:
@@ -1123,7 +982,6 @@ async def search_gaspedaal_nl(
                 if re.search(pattern, title_lower):
                     model_matched = True
                 elif len(base_number) == 3:
-                    # Fallback: match series designation (e.g., "440" -> "4 serie")
                     series_digit = base_number[0]
                     series_pattern = r'\b' + re.escape(series_digit) + r'[\s-]?(?:serie[s]?|reeks)\b'
                     if re.search(series_pattern, title_lower):
@@ -1138,11 +996,9 @@ async def search_gaspedaal_nl(
             if not model_matched:
                 continue
 
-            # Year filter: ±5 years (progressive search narrows further)
             if comp.year and abs(comp.year - vehicle.year) > 5:
                 continue
 
-            # Mileage filter: ±50% (progressive search narrows further)
             if comp.mileage_km and (comp.mileage_km < min_km or comp.mileage_km > max_km):
                 continue
 
@@ -1157,7 +1013,6 @@ async def search_gaspedaal_nl(
             try:
                 html = await _firecrawl_get(search_url, firecrawl_api_key)
                 all_results = parse_gaspedaal_search_results(html)
-                # Apply same filtering
                 filtered = []
                 base_model = extract_base_model_name(vehicle.model)
                 make_lower = vehicle.make.lower()
@@ -1179,11 +1034,6 @@ async def search_gaspedaal_nl(
                 print(f"[GASPEDAAL] Firecrawl fallback also failed: {e2}")
         return []
 
-
-# =============================================================================
-# OCCASIONS.NL SCRAPER
-# =============================================================================
-
 def build_occasions_search_url(vehicle: VehicleData) -> str:
     """
     Build Occasions.nl search URL for comparable vehicles.
@@ -1196,28 +1046,19 @@ def build_occasions_search_url(vehicle: VehicleData) -> str:
     Returns:
         Search URL string
     """
-    # WordPress search uses /?s=query format
     base_url = "https://www.occasions.nl"
 
-    # Get base model name for search (without body styles like "Sedan")
     base_model = extract_base_model_name(vehicle.model)
 
-    # Build search query: "Make Model Year" for better WordPress search results
-    # WordPress doesn't support advanced filters via URL, so we use general search
     search_query = f"{vehicle.make} {base_model} {vehicle.year}"
 
-    # WordPress search parameter
     params = [f"s={search_query.replace(' ', '+')}"]
-
-    # Note: WordPress doesn't support advanced filters via URL params
-    # We'll filter results client-side in the parser
 
     query = "&".join(params)
     url = f"{base_url}?{query}"
     print(f"[OCCASIONS] Search URL: {url}")
     print(f"[OCCASIONS] Will filter client-side: year={vehicle.year}±1, km={vehicle.mileage_km}±20%, fuel={vehicle.fuel_type}")
     return url
-
 
 def parse_occasions_search_results(html: str) -> list[DutchComparable]:
     """
@@ -1234,27 +1075,23 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
     """
     comparables = []
 
-    # Strategy 1: JSON-LD structured data (most reliable for WordPress)
     json_ld_matches = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.DOTALL)
 
     for json_ld_str in json_ld_matches:
         try:
             json_ld = json.loads(json_ld_str)
 
-            # Handle array or single item
             items = json_ld if isinstance(json_ld, list) else [json_ld]
 
             for item in items:
                 if item.get("@type") in ["Car", "Vehicle", "Product"]:
                     try:
-                        # Extract price
                         price = 0
                         offers = item.get("offers", {})
                         if isinstance(offers, dict):
                             price_str = str(offers.get("price", "0"))
                             price = int(float(price_str)) if price_str else 0
 
-                        # Extract mileage
                         mileage = 0
                         mileage_value = item.get("mileageFromOdometer", {})
                         if isinstance(mileage_value, dict):
@@ -1263,7 +1100,6 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
                             mileage_str = str(mileage_value)
                         mileage = int(float(mileage_str)) if mileage_str and mileage_str != "0" else 0
 
-                        # Extract year
                         year = 0
                         prod_date = item.get("productionDate", "")
                         if prod_date:
@@ -1271,7 +1107,6 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
                             if year_match:
                                 year = int(year_match.group(1))
 
-                        # Extract title and URL
                         title = item.get("name", "")
                         listing_url = item.get("url", "")
                         if listing_url and not listing_url.startswith("http"):
@@ -1297,8 +1132,6 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
         print(f"[OCCASIONS] Found {len(comparables)} comparables via JSON-LD")
         return comparables
 
-    # Strategy 2: HTML parsing with regex (common WordPress patterns)
-    # Look for common WordPress car plugin article/div patterns
     patterns = [
         r'<article[^>]*class="[^"]*occasion[^"]*"[^>]*>(.*?)</article>',
         r'<div[^>]*class="[^"]*vehicle-card[^"]*"[^>]*>(.*?)</div>',
@@ -1310,31 +1143,26 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
         if matches:
             for match in matches:
                 try:
-                    # Extract price: €45.000, €45000, etc.
                     price_match = re.search(r'€\s*(\d{1,3}(?:[.,]\d{3})*)', match)
                     price = 0
                     if price_match:
                         price_str = price_match.group(1).replace('.', '').replace(',', '')
                         price = int(price_str)
 
-                    # Extract mileage: 50.000 km, 50000 km, etc.
                     mileage_match = re.search(r'(\d{1,3}(?:[.,]\d{3})*)\s*km', match, re.IGNORECASE)
                     mileage = 0
                     if mileage_match:
                         mileage_str = mileage_match.group(1).replace('.', '').replace(',', '')
                         mileage = int(mileage_str)
 
-                    # Extract year: 2021, 2022, etc.
                     year_match = re.search(r'\b(20\d{2})\b', match)
                     year = int(year_match.group(1)) if year_match else 0
 
-                    # Extract title (from h2, h3, or strong tags)
                     title_match = re.search(r'<(?:h2|h3|strong)[^>]*>(.*?)</(?:h2|h3|strong)>', match, re.DOTALL)
                     title = ""
                     if title_match:
                         title = re.sub(r'<[^>]+>', '', title_match.group(1)).strip()
 
-                    # Extract URL
                     url_match = re.search(r'href="([^"]*)"', match)
                     listing_url = ""
                     if url_match:
@@ -1357,11 +1185,10 @@ def parse_occasions_search_results(html: str) -> list[DutchComparable]:
                     continue
 
             if comparables:
-                break  # Found results with this pattern
+                break
 
     print(f"[OCCASIONS] Found {len(comparables)} comparables")
     return comparables
-
 
 async def search_occasions_nl(
     vehicle: VehicleData, firecrawl_api_key: str = ""
@@ -1393,7 +1220,6 @@ async def search_occasions_nl(
                     print(f"[OCCASIONS] Firecrawl fallback also failed: {e2}")
             return []
 
-
 async def search_autoscout24_nl(vehicle: VehicleData) -> list[DutchComparable]:
     """
     Search AutoScout24 NL for comparable vehicles with progressive parameter widening.
@@ -1407,19 +1233,12 @@ async def search_autoscout24_nl(vehicle: VehicleData) -> list[DutchComparable]:
         List of comparable vehicles from AutoScout24 NL
     """
     async with httpx.AsyncClient() as client:
-        # Try progressively wider search parameters
         search_attempts = [
-            # Attempt 1: Strict (±1 year, ±20% km, fuel + transmission)
             {"year_delta": 1, "km_percent": 0.2, "include_fuel": True, "include_transmission": True},
-            # Attempt 2: Remove transmission filter
             {"year_delta": 1, "km_percent": 0.2, "include_fuel": True, "include_transmission": False},
-            # Attempt 3: Widen mileage ±30%
             {"year_delta": 1, "km_percent": 0.3, "include_fuel": True, "include_transmission": False},
-            # Attempt 4: Widen year ±2
             {"year_delta": 2, "km_percent": 0.3, "include_fuel": True, "include_transmission": False},
-            # Attempt 5: Remove fuel filter
             {"year_delta": 2, "km_percent": 0.3, "include_fuel": False, "include_transmission": False},
-            # Attempt 6: Widen mileage ±50%
             {"year_delta": 2, "km_percent": 0.5, "include_fuel": False, "include_transmission": False},
         ]
 
@@ -1458,7 +1277,6 @@ async def search_autoscout24_nl(vehicle: VehicleData) -> list[DutchComparable]:
         print(f"[AUTOSCOUT24 NL] All {len(search_attempts)} attempts failed, returning empty list")
         return []
 
-
 async def search_dutch_market(
     vehicle: VehicleData,
     apify_token: Optional[str] = None,
@@ -1471,7 +1289,6 @@ async def search_dutch_market(
     """
     all_comparables = []
 
-    # Create all search tasks
     tasks = [
         search_autoscout24_nl(vehicle),
         search_autotrack_nl(vehicle, firecrawl_api_key),
@@ -1481,21 +1298,17 @@ async def search_dutch_market(
 
     source_names = ["AutoScout24 NL", "AutoTrack", "Gaspedaal", "Occasions"]
 
-    # Add Marktplaats if token available
     if apify_token:
         tasks.append(search_marktplaats_via_apify(vehicle, apify_token))
         source_names.append("Marktplaats")
 
-    # Add Firecrawl web search as independent source
     if firecrawl_api_key and USE_FIRECRAWL_SEARCH:
         tasks.append(search_firecrawl_web(vehicle, firecrawl_api_key))
         source_names.append("Firecrawl")
 
-    # Run all searches in parallel with error handling
     print(f"[DUTCH MARKET] Searching {len(tasks)} platforms in parallel...")
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
-    # Process results from each platform
     for i, result in enumerate(results):
         if isinstance(result, list):
             all_comparables.extend(result)
@@ -1505,11 +1318,9 @@ async def search_dutch_market(
 
     print(f"[DUTCH MARKET] Total results before deduplication: {len(all_comparables)}")
 
-    # Deduplicate by URL (critical for Gaspedaal which aggregates from other sources)
     seen_urls = set()
     unique_comparables = []
     for comp in all_comparables:
-        # Normalize URL for comparison (remove query params and trailing slash)
         url_normalized = comp.listing_url.lower().split('?')[0].rstrip('/')
 
         if url_normalized not in seen_urls and url_normalized:
@@ -1520,13 +1331,11 @@ async def search_dutch_market(
     if dedup_count > 0:
         print(f"[DUTCH MARKET] Removed {dedup_count} duplicate listings")
 
-    # Sort by price
     unique_comparables.sort(key=lambda x: x.price_eur)
 
     print(f"[DUTCH MARKET] Final unique results: {len(unique_comparables)}")
 
     return unique_comparables
-
 
 async def search_dutch_market_progressive(
     vehicle: VehicleData,
@@ -1545,7 +1354,6 @@ async def search_dutch_market_progressive(
     print(f"[PROGRESSIVE SEARCH] Target: {vehicle.make} {vehicle.model} ({vehicle.year})")
     print(f"[PROGRESSIVE SEARCH] Goal: Find at least {min_comparables} comparables")
 
-    # Step 1: Run non-AutoScout24 platforms once (they don't support URL filtering)
     other_tasks = [
         search_autotrack_nl(vehicle, firecrawl_api_key),
         search_gaspedaal_nl(vehicle, firecrawl_api_key),
@@ -1557,7 +1365,6 @@ async def search_dutch_market_progressive(
         other_tasks.append(search_marktplaats_via_apify(vehicle, apify_token))
         other_names.append("Marktplaats")
 
-    # Add Firecrawl web search as independent source
     if firecrawl_api_key and USE_FIRECRAWL_SEARCH:
         other_tasks.append(search_firecrawl_web(vehicle, firecrawl_api_key))
         other_names.append("Firecrawl")
@@ -1565,7 +1372,6 @@ async def search_dutch_market_progressive(
     print(f"[PROGRESSIVE SEARCH] Running {len(other_tasks)} non-AutoScout24 platforms...")
     other_results = await asyncio.gather(*other_tasks, return_exceptions=True)
 
-    # Collect all non-AutoScout24 results (unfiltered by year for progressive use)
     cached_other_results = []
     for i, result in enumerate(other_results):
         if isinstance(result, list):
@@ -1574,13 +1380,10 @@ async def search_dutch_market_progressive(
         else:
             print(f"[PROGRESSIVE SEARCH] {other_names[i]} failed: {result}")
 
-    # Step 2: Progressive search with AutoScout24 NL + re-filtering cached results
     all_comparables = []
     year_delta = 1
 
-    # AutoScout24 NL progressive widening attempts per year_delta
     as24_widening = [
-        # (km_percent, include_fuel, include_transmission)
         (0.2, True, True),
         (0.2, True, False),
         (0.3, True, False),
@@ -1594,7 +1397,6 @@ async def search_dutch_market_progressive(
             min_year = vehicle.year - year_delta
             max_year = vehicle.year + year_delta
 
-            # Run AutoScout24 NL with this year_delta and progressive param widening
             autoscout_results = []
             for km_pct, inc_fuel, inc_trans in as24_widening:
                 search_url = build_autoscout24_search_url(
@@ -1616,13 +1418,11 @@ async def search_dutch_market_progressive(
 
             print(f"[PROGRESSIVE SEARCH] AutoScout24 NL: {len(autoscout_results)} results (year±{year_delta})")
 
-            # Combine AutoScout24 results with cached other results filtered to this year range
             round_comparables = list(autoscout_results)
             for comp in cached_other_results:
                 if comp.year and min_year <= comp.year <= max_year:
                     round_comparables.append(comp)
 
-            # Deduplicate
             seen_urls = set()
             unique_round = []
             for comp in round_comparables:
@@ -1633,7 +1433,6 @@ async def search_dutch_market_progressive(
 
             print(f"[PROGRESSIVE SEARCH] Found {len(unique_round)} unique in year range ±{year_delta}")
 
-            # Add new comparables (avoid duplicates with previous rounds)
             existing_urls = {c.listing_url.lower().split('?')[0].rstrip('/') for c in all_comparables}
             new_comparables = [
                 comp for comp in unique_round
@@ -1643,22 +1442,18 @@ async def search_dutch_market_progressive(
             all_comparables.extend(new_comparables)
             print(f"[PROGRESSIVE SEARCH] Total unique comparables: {len(all_comparables)}")
 
-            # Check if we have enough
             if len(all_comparables) >= min_comparables:
                 print(f"[PROGRESSIVE SEARCH] ✓ Target reached! Found {len(all_comparables)} comparables")
                 break
 
-            # Expand search range
             year_delta += 1
 
     if len(all_comparables) < min_comparables:
         print(f"[PROGRESSIVE SEARCH] ⚠ Only found {len(all_comparables)}/{min_comparables} comparables after searching ±{max_year_delta} years")
 
-    # Sort by year proximity, then price
     all_comparables.sort(key=lambda x: (abs(x.year - vehicle.year), x.price_eur))
 
     return all_comparables
-
 
 def get_market_stats(comparables: list[DutchComparable]) -> MarketStats:
     """
@@ -1683,7 +1478,6 @@ def get_market_stats(comparables: list[DutchComparable]) -> MarketStats:
 
     prices = sorted([c.price_eur for c in comparables])
 
-    # Filter outliers using IQR
     if len(prices) >= 4:
         q1_idx = len(prices) // 4
         q3_idx = (3 * len(prices)) // 4
@@ -1713,7 +1507,6 @@ def get_market_stats(comparables: list[DutchComparable]) -> MarketStats:
         median_price=median_price,
     )
 
-
 def comparable_to_dict(comp: DutchComparable) -> dict:
     """Convert DutchComparable to dictionary for JSON serialization."""
     return {
@@ -1728,7 +1521,6 @@ def comparable_to_dict(comp: DutchComparable) -> dict:
         "fuelType": comp.fuel_type if hasattr(comp, 'fuel_type') else "",
         "transmission": comp.transmission if hasattr(comp, 'transmission') else "",
     }
-
 
 def market_stats_to_dict(stats: MarketStats) -> dict:
     """Convert MarketStats to dictionary for JSON serialization."""

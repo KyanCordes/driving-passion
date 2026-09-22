@@ -15,7 +15,6 @@ from constants import APIFY_ACTORS
 from utils import normalize_fuel_type, normalize_transmission, is_phev_model_name, estimate_phev_weighted_co2
 from user_agents import get_random_headers
 
-
 @dataclass
 class VehicleData:
     """Parsed vehicle data from a listing."""
@@ -33,16 +32,15 @@ class VehicleData:
     title: str = ""
     features: list = None
     attributes: dict = None
-    original_url: str = ""  # Original URL before normalization
-    is_phev: bool = False  # True if vehicle is a plug-in hybrid
-    co2_note: str = ""  # Note about CO2 data quality (e.g., estimated weighted CO2)
+    original_url: str = ""
+    is_phev: bool = False
+    co2_note: str = ""
 
     def __post_init__(self):
         if self.features is None:
             self.features = []
         if self.attributes is None:
             self.attributes = {}
-
 
 @dataclass
 class ScrapeResult:
@@ -53,15 +51,11 @@ class ScrapeResult:
     error_message: Optional[str] = None
     error_details: Optional[str] = None
 
-
 def detect_source(url: str) -> str:
     """Detect the source website from URL."""
     url_lower = url.lower()
     if "mobile.de" in url_lower or "suchen.mobile.de" in url_lower:
         return "mobile.de"
-    # AutoScout24 - support all domains (.de, .nl, .be, .com)
-    # Note: .nl/.be URLs are supported if the vehicle is located in Germany
-    # User should verify the vehicle location is in Germany before importing
     if any(domain in url_lower for domain in [
         "autoscout24.de",
         "autoscout24.nl",
@@ -72,29 +66,22 @@ def detect_source(url: str) -> str:
         return "autoscout24"
     return "unknown"
 
-
 def extract_listing_id(url: str, source: str) -> Optional[str]:
     """Extract listing ID from URL."""
-    # Remove query parameters first
     clean_url = url.split("?")[0].rstrip("/")
 
     if source == "mobile.de":
-        # https://suchen.mobile.de/fahrzeuge/details.html?id=446136631
         if "id=" in url:
             return url.split("id=")[1].split("&")[0]
     elif source == "autoscout24":
-        # https://www.autoscout24.de/angebote/citroen-berlingo-...-479363a0-1413-4b65-8903-e38f1ec02db8
         parts = clean_url.split("/")
         if parts:
             return parts[-1]
     return None
 
-
 def clean_autoscout24_url(url: str) -> str:
     """Clean AutoScout24 URL by removing tracking parameters."""
-    # Remove query parameters - they're just tracking info
     return url.split("?")[0]
-
 
 def normalize_mobile_de_url(url: str) -> str:
     """
@@ -107,27 +94,20 @@ def normalize_mobile_de_url(url: str) -> str:
     """
     import re
 
-    # Extract the listing ID from the URL
     listing_id = None
     if "id=" in url:
         listing_id = url.split("id=")[1].split("&")[0]
 
     if not listing_id:
-        # If we can't extract the ID, return original URL
         return url
 
-    # Check if this is a localized URL (contains language code like /nl/, /fr/, /en/, etc.)
-    # Pattern matches: mobile.de/xx/ where xx is a 2-letter language code
     localized_pattern = r'mobile\.de/([a-z]{2})/'
     if re.search(localized_pattern, url):
-        # Convert to standard German URL format
         normalized_url = f"https://suchen.mobile.de/fahrzeuge/details.html?id={listing_id}"
         print(f"[MOBILE.DE] Normalized URL from localized version: {url} -> {normalized_url}")
         return normalized_url
 
-    # Already in correct format or standard format
     return url
-
 
 async def run_apify_actor(
     actor_id: str,
@@ -151,7 +131,6 @@ async def run_apify_actor(
     print(f"[APIFY] Input data: {input_data}")
 
     async with httpx.AsyncClient() as client:
-        # Start the actor run
         start_url = f"https://api.apify.com/v2/acts/{actor_id}/runs"
 
         response = await client.post(
@@ -168,7 +147,6 @@ async def run_apify_actor(
         run_id = run_data["data"]["id"]
         print(f"[APIFY] Actor run started with ID: {run_id}")
 
-        # Poll for completion
         status_url = f"https://api.apify.com/v2/actor-runs/{run_id}"
         start_time = asyncio.get_event_loop().time()
 
@@ -194,7 +172,6 @@ async def run_apify_actor(
 
             await asyncio.sleep(2)
 
-        # Get results from default dataset
         dataset_id = status_data["data"]["defaultDatasetId"]
         results_url = f"https://api.apify.com/v2/datasets/{dataset_id}/items"
 
@@ -206,7 +183,6 @@ async def run_apify_actor(
         response.raise_for_status()
 
         return response.json()
-
 
 async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
     """
@@ -222,18 +198,15 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
     """
     print(f"[AUTOSCOUT24.DE DIRECT] Scraping: {url}")
 
-    # Clean URL - remove tracking parameters
     clean_url = clean_autoscout24_url(url)
 
     try:
-        # HTTP GET with randomized realistic headers
         headers = get_random_headers()
         headers["Referer"] = "https://www.autoscout24.de/"
 
         async with httpx.AsyncClient(follow_redirects=True) as client:
             response = await client.get(clean_url, headers=headers, timeout=30.0)
 
-            # Check for error status codes
             if response.status_code == 404:
                 return ScrapeResult(
                     success=False,
@@ -264,7 +237,6 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
 
         print(f"[AUTOSCOUT24.DE DIRECT] HTTP {response.status_code}, HTML length: {len(html)}")
 
-        # Extract __NEXT_DATA__ JSON (proven pattern from AutoScout24 NL)
         match = re.search(
             r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
             html,
@@ -272,7 +244,6 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
         )
 
         if not match:
-            # Try alternative: window.__INITIAL_STATE__
             match = re.search(
                 r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\});',
                 html,
@@ -291,15 +262,11 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
             json_data = json.loads(match.group(1))
             print("[AUTOSCOUT24.DE DIRECT] Extracted JSON data successfully")
 
-            # Navigate JSON structure to find vehicle data
-            # AutoScout24 typically stores listing data in props.pageProps.listingDetails
             listing_data = None
 
-            # Try multiple paths in the JSON structure
             if "props" in json_data:
                 page_props = json_data.get("props", {}).get("pageProps", {})
 
-                # Try different property names
                 for key in ["listingDetails", "listing", "vehicleDetails", "vehicle", "data"]:
                     if key in page_props:
                         listing_data = page_props[key]
@@ -307,7 +274,6 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
                         break
 
             if not listing_data:
-                # Try top-level keys
                 for key in ["listing", "vehicle", "data", "pageProps"]:
                     if key in json_data:
                         listing_data = json_data[key]
@@ -326,10 +292,8 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
                     error_details=f"Available top-level keys: {list(json_data.keys())}",
                 )
 
-            # Parse using existing AutoScout24 parser
             vehicle = parse_autoscout24_result(listing_data, clean_url)
 
-            # Validate we got real data
             if vehicle.price_eur == 0:
                 return ScrapeResult(
                     success=False,
@@ -367,7 +331,6 @@ async def scrape_autoscout24_de_direct(url: str) -> ScrapeResult:
             error_details=f"{str(e)} | {error_trace[:500]}",
         )
 
-
 async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
     """
     Scrape mobile.de listing directly via HTTP (no Apify).
@@ -382,18 +345,15 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
     """
     print(f"[MOBILE.DE DIRECT] Scraping: {url}")
 
-    # Normalize URL to standard German format
     normalized_url = normalize_mobile_de_url(url)
 
     try:
-        # HTTP GET with randomized realistic headers
         headers = get_random_headers()
         headers["Referer"] = "https://suchen.mobile.de/"
 
         async with httpx.AsyncClient(follow_redirects=True) as client:
             response = await client.get(normalized_url, headers=headers, timeout=30.0)
 
-            # Check for error status codes
             if response.status_code == 404:
                 return ScrapeResult(
                     success=False,
@@ -424,7 +384,6 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
 
         print(f"[MOBILE.DE DIRECT] HTTP {response.status_code}, HTML length: {len(html)}")
 
-        # Try Pattern 1: __NEXT_DATA__
         match = re.search(
             r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
             html,
@@ -442,7 +401,6 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
             except json.JSONDecodeError:
                 pass
 
-        # Try Pattern 2: window.__INITIAL_STATE__
         if not json_data:
             match = re.search(
                 r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\});',
@@ -457,9 +415,7 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
                 except json.JSONDecodeError:
                     pass
 
-        # Try Pattern 3: JSON-LD structured data (may have multiple blocks)
         if not json_data:
-            # Find ALL JSON-LD blocks
             matches = re.finditer(
                 r'<script type="application/ld\+json">(.*?)</script>',
                 html,
@@ -468,7 +424,6 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
             for match in matches:
                 try:
                     data = json.loads(match.group(1))
-                    # Look for Car/Vehicle/Product types (not Organization)
                     if data.get("@type") in ["Car", "Vehicle", "Product", "Offer"]:
                         json_data = data
                         extraction_method = "JSON-LD"
@@ -486,11 +441,9 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
                 error_details="Tried __NEXT_DATA__, __INITIAL_STATE__, and JSON-LD patterns",
             )
 
-        # Navigate JSON structure to find vehicle/listing data
         listing_data = None
 
         if extraction_method == "__NEXT_DATA__":
-            # Try Next.js structure: props.pageProps.*
             if "props" in json_data:
                 page_props = json_data.get("props", {}).get("pageProps", {})
                 for key in ["ad", "listing", "vehicle", "data", "adDetails", "classifiedAd"]:
@@ -500,7 +453,6 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
                         break
 
         if not listing_data and extraction_method == "__INITIAL_STATE__":
-            # Try common state keys
             for key in ["ad", "listing", "vehicle", "classified", "data"]:
                 if key in json_data:
                     listing_data = json_data[key]
@@ -508,13 +460,11 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
                     break
 
         if not listing_data and extraction_method == "JSON-LD":
-            # JSON-LD is already the listing data for Car/Vehicle types
             if json_data.get("@type") in ["Car", "Vehicle", "Product"]:
                 listing_data = json_data
                 print("[MOBILE.DE DIRECT] Using JSON-LD data directly")
 
         if not listing_data:
-            # Try top-level keys as fallback
             for key in ["ad", "listing", "vehicle", "data"]:
                 if key in json_data:
                     listing_data = json_data[key]
@@ -530,14 +480,11 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
                 error_details=f"Method: {extraction_method}, Keys: {list(json_data.keys())}",
             )
 
-        # Parse using existing mobile.de parser
         vehicle = parse_mobile_de_result(listing_data, normalized_url)
 
-        # Store original URL if it was normalized
         if normalized_url != url:
             vehicle.original_url = url
 
-        # Validate we got real data
         if vehicle.price_eur == 0:
             return ScrapeResult(
                 success=False,
@@ -566,38 +513,29 @@ async def scrape_mobile_de_direct(url: str) -> ScrapeResult:
             error_details=f"{str(e)} | {error_trace[:500]}",
         )
 
-
 def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
     """Parse mobile.de scraper result into VehicleData."""
-    # The 3x1t~mobile-de-scraper-ppr actor returns attributes with keys like
-    # "First Registration", "Mileage", "Fuel" (with spaces and capitals)
 
-    # Extract attributes dict if present
     attrs = item.get("attributes", {})
     if isinstance(attrs, str):
         attrs = {}
 
-    # Helper function to get value from attrs with flexible key matching
     def get_attr(keys):
         """Try multiple key variations to find a value in attrs."""
         for key in keys:
             if key in attrs:
                 return attrs[key]
-            # Try lowercase
             key_lower = key.lower()
             for attr_key, attr_val in attrs.items():
                 if attr_key.lower() == key_lower:
                     return attr_val
         return None
 
-    # Parse title first - it contains make and model
     title = item.get("title", "") or item.get("name", "") or ""
 
-    # Extract make/model from title like "Mercedes-Benz C 180 Cabrio Verdeck..."
     make = "Unknown"
     model = "Unknown"
     if title:
-        # Common German car brands
         brands = ["Mercedes-Benz", "BMW", "Audi", "Volkswagen", "VW", "Porsche",
                   "Ford", "Opel", "Skoda", "Seat", "Renault", "Peugeot", "Citroën",
                   "Fiat", "Alfa Romeo", "Volvo", "Toyota", "Honda", "Mazda",
@@ -606,11 +544,7 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
         for brand in brands:
             if title.lower().startswith(brand.lower()):
                 make = brand
-                # Model is what comes after the brand
                 model_part = title[len(brand):].strip()
-                # Extract model with engine variant (e.g., "Golf 2.0 TDI" not just "Golf")
-                # Include more words to capture engine size and type
-                # Stop at common descriptive words that come after the core model
                 stop_words = ["cabrio", "cabriolet", "limousine", "sedan", "wagon",
                              "kombi", "estate", "touring", "avant", "sportback",
                              "coupe", "suv", "roadster", "convertible", "van",
@@ -621,28 +555,23 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
                     if word.lower() in stop_words:
                         break
                     model_words.append(word)
-                    # Take up to 5 words to capture variants like "Golf VII 2.0 TDI"
                     if len(model_words) >= 5:
                         break
                 model = " ".join(model_words) if model_words else model_part.split()[0] if model_part.split() else "Unknown"
                 break
 
         if make == "Unknown":
-            # Fallback: first word is make, next words are model
             parts = title.split()
             if len(parts) >= 1:
                 make = parts[0]
             if len(parts) >= 2:
-                # Take up to 4 words for model
                 model = " ".join(parts[1:min(5, len(parts))])
 
-    # Override with explicit make/model if available
     if item.get("brand"):
         make = item.get("brand")
     if item.get("model"):
         model = item.get("model")
 
-    # Get first registration from attributes - key is "First Registration"
     first_reg_str = (
         get_attr(["First Registration", "firstRegistration", "registration"]) or
         item.get("firstRegistration") or
@@ -656,13 +585,12 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
         first_reg_str = str(first_reg_str).strip()
         try:
             if "/" in first_reg_str:
-                # Format: "09/2016"
                 parts = first_reg_str.split("/")
                 if len(parts) == 2:
-                    if len(parts[0]) == 4:  # YYYY/MM
+                    if len(parts[0]) == 4:
                         year = int(parts[0])
                         month = int(parts[1])
-                    else:  # MM/YYYY
+                    else:
                         month = int(parts[0])
                         year = int(parts[1])
                     first_reg = datetime(year, month, 1)
@@ -674,8 +602,6 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
         except:
             pass
 
-    # Get mileage from attributes - key is "Mileage"
-    # IMPORTANT: handle numeric types (float like 12499.0) before string conversion
     mileage_val = (
         get_attr(["Mileage", "mileage", "km"]) or
         item.get("mileage") or
@@ -684,16 +610,11 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
     if isinstance(mileage_val, (int, float)):
         mileage = int(mileage_val)
     else:
-        # Try float conversion first (handles "12499.0" correctly)
         try:
             mileage = int(float(str(mileage_val)))
         except (ValueError, TypeError):
-            # Parse "75,948 km" -> 75948
             mileage = int("".join(filter(str.isdigit, str(mileage_val))) or 0)
 
-    # Get price - this one is tricky, the actor may return various formats
-    # European format uses . as thousands separator and , as decimal
-    # E.g., "28.480,20" or "€ 28.480" or "28480.2"
     price_raw = item.get("price")
 
     price = 0
@@ -701,68 +622,46 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
         price_str = str(price_raw).strip()
         print(f"[MOBILE.DE] Raw price value: {repr(price_raw)}")
 
-        # Remove currency symbols and whitespace
         price_str = price_str.replace("€", "").replace("EUR", "").strip()
 
-        # Handle European number format:
-        # "28.480,20" -> thousands separator is ., decimal is ,
-        # "28.480" -> could be 28480 or 28.480 (ambiguous, assume thousands sep)
-        # "28480.20" -> decimal point format (28480.20 euros)
-        # "28480" -> plain integer
-
         if "," in price_str and "." in price_str:
-            # European format: "28.480,20" - dot is thousands, comma is decimal
-            # Remove thousands separator, replace decimal comma with dot
             price_str = price_str.replace(".", "").replace(",", ".")
         elif "," in price_str:
-            # Only comma: could be "28,480" (European) or "28480,20" (decimal)
             parts = price_str.split(",")
             if len(parts) == 2 and len(parts[1]) <= 2:
-                # Decimal: "28480,20" -> "28480.20"
                 price_str = price_str.replace(",", ".")
             else:
-                # Thousands separator: "28,480" -> "28480"
                 price_str = price_str.replace(",", "")
         elif "." in price_str:
-            # Only dot: could be "28.480" (thousands) or "28480.20" (decimal)
             parts = price_str.split(".")
             if len(parts) == 2:
                 if len(parts[1]) <= 2:
-                    # Decimal: "28480.20" -> keep as is (will truncate)
                     pass
                 elif len(parts[1]) == 3:
-                    # Thousands separator: "28.480" -> "28480"
                     price_str = price_str.replace(".", "")
 
-        # Now extract the integer part (ignore decimals)
-        # Split on decimal point and take first part
         if "." in price_str:
             price_str = price_str.split(".")[0]
 
         digits = "".join(filter(str.isdigit, price_str))
 
         if digits:
-            # Check if digits are duplicated (e.g., "2360023600" = "23600" twice)
             if len(digits) >= 8:
                 half_len = len(digits) // 2
                 first_half = digits[:half_len]
                 second_half = digits[half_len:half_len*2]
                 if first_half == second_half:
-                    # Duplicated! Use just the first half
                     price = int(first_half)
                 else:
-                    # Not duplicated, take first 5-6 digits
                     price = int(digits[:min(6, len(digits))])
             else:
                 price = int(digits)
 
         print(f"[MOBILE.DE] Parsed price: {price}")
 
-    # Sanity check
     if price < 100 or price > 500000:
-        price = 0  # Will trigger error downstream
+        price = 0
 
-    # Get fuel type from attributes - key is "Fuel"
     fuel_raw = (
         get_attr(["Fuel", "fuel", "fuelType", "Drive type"]) or
         item.get("fuel") or
@@ -771,7 +670,6 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
     fuel_type = normalize_fuel_type(str(fuel_raw))
     print(f"[MOBILE.DE] Fuel raw: {fuel_raw} → normalized: {fuel_type}")
 
-    # Get transmission from attributes - key is "Transmission"
     trans_raw = (
         get_attr(["Transmission", "transmission", "gearbox"]) or
         item.get("transmission") or
@@ -779,12 +677,7 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
     )
     transmission = normalize_transmission(str(trans_raw))
 
-    # ENHANCEMENT: If model is too generic (just 1-2 words like "Golf" or "3 Series"),
-    # try to enrich it with engine info from attributes
-    # This helps find more accurate market comparables
     if len(model.split()) <= 2 and not any(char.isdigit() for char in model):
-        # Model is generic (e.g., "Golf", "3 Series") without engine size
-        # First try to get actual engine displacement from attributes
         engine_size = None
         cubic_capacity = get_attr([
             "Cubic Capacity", "Cubic capacity", "cubic capacity",
@@ -794,17 +687,14 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
 
         if cubic_capacity:
             print(f"[MOBILE.DE] Cubic capacity attribute: {cubic_capacity}")
-            # Parse values like "1,984 cc", "1984 ccm", "2.0 L", "1984"
             cc_str = str(cubic_capacity).lower().replace(",", "").replace(".", "")
             cc_digits = "".join(filter(str.isdigit, cc_str))
             if cc_digits:
                 cc = int(cc_digits)
-                # Convert cc to liters (e.g., 1984 cc = 2.0 L)
-                if cc > 100:  # It's in cc, not liters
+                if cc > 100:
                     liters = cc / 1000
                 else:
-                    liters = cc  # Already in liters (rare)
-                # Round to common engine sizes
+                    liters = cc
                 if liters < 1.1:
                     engine_size = "1.0"
                 elif liters < 1.3:
@@ -835,12 +725,11 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
                     engine_size = f"{liters:.1f}"
                 print(f"[MOBILE.DE] Parsed engine size: {cc} cc → {engine_size} L")
 
-        # Build engine designation with fuel type suffix
         if engine_size:
             if fuel_type == "diesel":
-                engine_suffix = "TDI"  # VW/Audi diesel
+                engine_suffix = "TDI"
             elif fuel_type == "petrol":
-                engine_suffix = "TSI"  # VW/Audi petrol
+                engine_suffix = "TSI"
             else:
                 engine_suffix = ""
 
@@ -851,10 +740,8 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
                 model = f"{model} {engine_size}"
             print(f"[MOBILE.DE] Enriched model from '{original_model}' to '{model}' based on actual displacement")
         else:
-            # Fallback: No displacement found, log available attributes for debugging
             print(f"[MOBILE.DE] No cubic capacity found. Available attributes: {list(attrs.keys())}")
 
-    # PHEV detection: check model name for known PHEV indicators
     is_phev = False
     co2_note = ""
     if fuel_type == "hybrid":
@@ -864,29 +751,24 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
         fuel_type = "hybrid"
         is_phev = True
 
-    # Get CO2 - often not available, estimate based on engine
     default_co2 = {"petrol": 150, "diesel": 130, "electric": 0, "hybrid": 50, "lpg": 140}.get(fuel_type, 150)
     co2 = default_co2
     power_str = get_attr(["Power", "power", "kW"])
     if power_str:
-        # Parse "115 kW (156 hp)" -> estimate CO2 based on power
         kw_match = "".join(filter(str.isdigit, str(power_str).split("kW")[0]))
         if kw_match:
             kw = int(kw_match)
-            # Rough estimate: ~1.2-1.5 g/km per kW for petrol
             if fuel_type == "diesel":
                 co2 = min(250, max(100, int(kw * 1.0)))
             elif fuel_type == "electric":
                 co2 = 0
             elif fuel_type == "hybrid":
-                # PHEV weighted CO2 is typically 30-60 g/km
                 co2 = 45
                 co2_note = "PHEV CO2 geschat op 45 g/km. Controleer de officiële gewogen CO2 voor exacte BPM."
                 print(f"[MOBILE.DE] Estimating PHEV weighted CO2: {co2} g/km")
             else:
                 co2 = min(300, max(100, int(kw * 1.3)))
 
-    # Use the URL returned by Apify if available, otherwise use the provided URL
     actual_url = item.get("url", item.get("listingUrl", url))
 
     return VehicleData(
@@ -908,7 +790,6 @@ def parse_mobile_de_result(item: dict, url: str) -> VehicleData:
         co2_note=co2_note,
     )
 
-
 def parse_autoscout24_result(item: dict, url: str) -> VehicleData:
     """
     Parse AutoScout24 scraper result into VehicleData.
@@ -917,39 +798,30 @@ def parse_autoscout24_result(item: dict, url: str) -> VehicleData:
     1. Apify format: flat structure with brand/model at top level
     2. Direct scraping format: nested structure with vehicle.* and prices.*
     """
-    # Check if this is direct scraping format (has 'vehicle' key)
     if "vehicle" in item and isinstance(item["vehicle"], dict):
         return _parse_autoscout24_direct(item, url)
 
-    # Otherwise, use the old Apify format parser
     return _parse_autoscout24_apify(item, url)
-
 
 def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
     """Parse AutoScout24 direct scraping format (nested structure)."""
     vehicle = item.get("vehicle", {})
     prices = item.get("prices", {})
 
-    # Make and Model - direct from vehicle.*
     make = vehicle.get("make", "Unknown")
     model = vehicle.get("model", "Unknown")
 
-    # If model is too short, try to get variant for more specific matching
     variant = vehicle.get("variant", "")
     if variant and len(model.split()) <= 2:
-        # Avoid duplication: don't add variant if it already starts with model
-        # E.g., model="A3", variant="A3 Sportback" -> use "A3 Sportback"
         if variant.lower().startswith(model.lower()):
             model = variant.strip()
         else:
             model = f"{model} {variant}".strip()
 
-    # Price - from prices.public.priceRaw (clean integer)
     price = prices.get("public", {}).get("priceRaw", 0) or 0
     if not price:
         price = prices.get("dealer", {}).get("priceRaw", 0) or 0
 
-    # Mileage - prefer mileageInKmRaw (clean integer) over mileageInKm (formatted string like "57.002 km")
     mileage = 0
     mileage_raw_int = vehicle.get("mileageInKmRaw")
     if isinstance(mileage_raw_int, (int, float)):
@@ -961,10 +833,8 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
         if isinstance(mileage_raw, (int, float)):
             mileage = int(mileage_raw)
         else:
-            # String like "57.002 km" - strip non-digits (dots are thousands separators)
             mileage = int("".join(filter(str.isdigit, str(mileage_raw))) or 0)
 
-    # First Registration - parse "11/2010" format
     first_reg_str = str(vehicle.get("firstRegistrationDate", ""))
     first_reg = datetime.now()
     year = datetime.now().year
@@ -972,14 +842,12 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
     if first_reg_str and first_reg_str != "None":
         try:
             if "/" in first_reg_str:
-                # Format: MM/YYYY
                 parts = first_reg_str.split("/")
                 if len(parts) == 2:
                     month = int(parts[0])
                     year = int(parts[1])
                     first_reg = datetime(year, month, 1)
             elif "-" in first_reg_str:
-                # Format: YYYY-MM or YYYY-MM-DD
                 parts = first_reg_str.split("-")
                 year = int(parts[0])
                 month = int(parts[1]) if len(parts) > 1 else 1
@@ -987,14 +855,12 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
         except:
             pass
 
-    # Override with production year if available
     if vehicle.get("productionYear"):
         try:
             year = int(vehicle.get("productionYear"))
         except:
             pass
 
-    # Fuel type - from fuelCategory.formatted (handles dict or string)
     fuel_category = vehicle.get("fuelCategory", "petrol")
     if isinstance(fuel_category, dict):
         fuel_raw = fuel_category.get("formatted", fuel_category.get("raw", "petrol"))
@@ -1003,8 +869,6 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
     fuel_type = normalize_fuel_type(str(fuel_raw))
     print(f"[AUTOSCOUT24.DE DIRECT] Fuel raw: {fuel_raw} → normalized: {fuel_type}")
 
-    # PHEV detection: also check model name for known PHEV indicators
-    # This catches cases where fuelCategory doesn't clearly indicate PHEV
     is_phev = False
     if fuel_type == "hybrid":
         is_phev = True
@@ -1013,23 +877,18 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
         fuel_type = "hybrid"
         is_phev = True
 
-    # Transmission - from transmissionType (can be Dutch: "Handgeschakeld", "Automaat")
     trans_raw = vehicle.get("transmissionType", "automatic")
     transmission = normalize_transmission(str(trans_raw))
 
-    # CO2 handling - critical for correct BPM calculation
-    # For PHEVs, the weighted combined CO2 (WLTP) is needed, not the ICE-only value
     co2 = 0
     co2_note = ""
     co2_found = False
 
-    # Default CO2 by fuel type
     default_co2 = {
         "petrol": 150, "diesel": 130, "electric": 0,
         "hybrid": 50, "lpg": 140,
     }.get(fuel_type, 150)
 
-    # Try weighted CO2 fields first (important for PHEVs)
     for co2_field in ["rawCo2EmissionCombinedWeighted", "co2EmissionWeightedCombined",
                        "co2EmissionWeighted", "rawCo2EmissionWeighted"]:
         co2_weighted_data = vehicle.get(co2_field)
@@ -1045,7 +904,6 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
                 except (ValueError, TypeError):
                     pass
 
-    # Fallback to regular CO2 field
     if not co2_found:
         co2_data = vehicle.get("co2emissionInGramPerKmWithFallback", {})
         if isinstance(co2_data, dict):
@@ -1059,7 +917,6 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
                 except (ValueError, TypeError):
                     pass
 
-    # Also try co2emissionInGramPerKm (without "WithFallback")
     if not co2_found:
         co2_alt = vehicle.get("co2emissionInGramPerKm", {})
         if isinstance(co2_alt, dict):
@@ -1073,12 +930,9 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
                 except (ValueError, TypeError):
                     pass
 
-    # For PHEVs: check if CO2 is the non-weighted (ICE-only) value
-    # If CO2 > 100 for a PHEV, it's almost certainly NOT the weighted value
     if is_phev and co2_found and co2 > 100:
         co2_depleted = co2
-        # Try to get electric range for better estimation
-        electric_range = 50  # Default assumption for PHEVs
+        electric_range = 50
         for range_field in ["rawElectricRange", "electricRange", "electricRangeInKm"]:
             range_data = vehicle.get(range_field)
             if range_data:
@@ -1098,7 +952,6 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
                     f"Controleer de officiële gewogen CO2 voor exacte BPM.")
         print(f"[AUTOSCOUT24.DE DIRECT] PHEV: CO2 {co2_depleted} → weighted estimate {co2} g/km (range {electric_range} km)")
 
-    # If CO2 not available at all, estimate from power
     if not co2_found:
         co2 = default_co2
         power_kw_str = str(vehicle.get("powerInKw", ""))
@@ -1110,17 +963,14 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
             elif fuel_type == "electric":
                 co2 = 0
             elif fuel_type == "hybrid":
-                # PHEV weighted CO2 is typically 30-60 g/km
                 co2 = 45
                 co2_note = "PHEV CO2 geschat op 45 g/km (geen exacte data beschikbaar). Controleer de officiële gewogen CO2 voor exacte BPM."
                 print(f"[AUTOSCOUT24.DE DIRECT] Estimating PHEV weighted CO2: {co2} g/km")
             else:
                 co2 = min(300, max(100, int(kw * 1.3)))
 
-    # Title - from imgAltText or construct from make/model
     title = item.get("imgAltText", f"{make} {model}")
 
-    # Equipment/features - from vehicle.equipment
     equipment = vehicle.get("equipment", [])
     if isinstance(equipment, list):
         features = equipment
@@ -1141,34 +991,24 @@ def _parse_autoscout24_direct(item: dict, url: str) -> VehicleData:
         source="autoscout24.de",
         title=title,
         features=features,
-        attributes=vehicle,  # Store full vehicle dict as attributes
+        attributes=vehicle,
         is_phev=is_phev,
         co2_note=co2_note,
     )
 
-
 def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
     """Parse AutoScout24 Apify format (flat structure)."""
-    # The 3x1t~autoscout24-scraper-ppr returns data with:
-    # - brand, model at top level
-    # - attributes dict with keys like "First Registration", "Mileage", "Fuel"
-    # - price as nested object: price.total.amount
     attrs = item.get("attributes", {})
     if isinstance(attrs, str):
         attrs = {}
 
-
-    # Helper function to get value from item or attrs with flexible key matching
     def get_field(keys):
         """Try multiple key variations to find a value."""
         for key in keys:
-            # Try item first
             if key in item and item[key]:
                 return item[key]
-            # Try attrs
             if key in attrs and attrs[key]:
                 return attrs[key]
-            # Try lowercase/case-insensitive
             key_lower = key.lower()
             for d in [item, attrs]:
                 for k, v in d.items():
@@ -1176,14 +1016,11 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
                         return v
         return None
 
-    # Try multiple field names for make/model (different scrapers use different names)
     make = get_field(["make", "brand", "Brand", "Make", "manufacturer"]) or "Unknown"
     model = get_field(["model", "modelLine", "Model", "ModelLine"]) or "Unknown"
 
-    # Parse make/model from title if needed
     title = get_field(["title", "name", "Title", "Name"]) or ""
     if (make == "Unknown" or model == "Unknown") and title:
-        # Extract from title like "BMW 320d xDrive..."
         brands = ["Mercedes-Benz", "BMW", "Audi", "Volkswagen", "VW", "Porsche",
                   "Ford", "Opel", "Skoda", "Seat", "Renault", "Peugeot", "Citroën",
                   "Fiat", "Alfa Romeo", "Volvo", "Toyota", "Honda", "Mazda",
@@ -1205,7 +1042,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
             if len(parts) >= 2 and model == "Unknown":
                 model = " ".join(parts[1:3])
 
-    # Get first registration - handle multiple formats
     first_reg_str = get_field([
         "firstRegistration", "registration", "firstReg",
         "First Registration", "Registration", "year"
@@ -1217,30 +1053,26 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         try:
             first_reg_str = str(first_reg_str).strip()
             if "/" in first_reg_str:
-                # Format: MM/YYYY or YYYY/MM
                 parts = first_reg_str.split("/")
                 if len(parts) == 2:
-                    if len(parts[0]) == 4:  # YYYY/MM
+                    if len(parts[0]) == 4:
                         year = int(parts[0])
                         month = int(parts[1])
-                    else:  # MM/YYYY
+                    else:
                         month = int(parts[0])
                         year = int(parts[1])
                     first_reg = datetime(year, month, 1)
             elif "-" in first_reg_str:
-                # Format: YYYY-MM or YYYY-MM-DD
                 parts = first_reg_str.split("-")
                 if len(parts) >= 2:
                     first_reg = datetime(int(parts[0]), int(parts[1]), 1)
                     year = int(parts[0])
             elif first_reg_str.isdigit() and len(first_reg_str) == 4:
-                # Format: YYYY
                 year = int(first_reg_str)
                 first_reg = datetime(year, 1, 1)
         except:
             pass
 
-    # Override year if explicitly provided
     year_field = get_field(["year", "Year", "productionYear"])
     if year_field:
         try:
@@ -1248,8 +1080,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         except:
             pass
 
-    # Get mileage - try multiple field names
-    # IMPORTANT: handle numeric types (float like 12499.0) before string conversion
     mileage_val = get_field([
         "mileage", "km", "mileageInKm", "Mileage", "Km",
         "kilometerstand", "kilometers"
@@ -1260,33 +1090,26 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         mileage = int(mileage_val)
     else:
         mileage_str = str(mileage_val)
-        # Try float conversion first (handles "12499.0" correctly)
         try:
             mileage = int(float(mileage_str))
         except (ValueError, TypeError):
             mileage = int("".join(filter(str.isdigit, mileage_str)) or 0)
 
-    # Get price - handle nested structure from 3x1t scraper: price.total.amount
     price = 0
     price_obj = item.get("price")
     if isinstance(price_obj, dict):
-        # Nested structure: price.total.amount
         total_obj = price_obj.get("total", {})
         if isinstance(total_obj, dict):
             price = total_obj.get("amount", 0)
             if price:
                 price = int(price)
-        # Also try price.value or price.amount directly
         if not price:
             price = price_obj.get("amount", price_obj.get("value", 0))
             if price:
                 price = int(price)
     elif price_obj:
-        # Direct price value
         price_str = str(price_obj)
-        # Handle prices like "23.600" (European format) or "23600" or "€ 23.600"
         price_str = price_str.replace("€", "").replace(" ", "").strip()
-        # Handle European decimal separator (. as thousands, , as decimal)
         if "." in price_str and "," not in price_str:
             parts = price_str.split(".")
             if len(parts) == 2 and len(parts[1]) == 3:
@@ -1294,7 +1117,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         price_str = price_str.split(",")[0]
         price = int("".join(filter(str.isdigit, price_str)) or 0)
 
-    # Fallback to other field names
     if not price:
         price_val = get_field([
             "priceInEur", "priceNumeric", "Price", "priceEur", "askingPrice"
@@ -1308,19 +1130,15 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         price_str = price_str.split(",")[0]
         price = int("".join(filter(str.isdigit, price_str)) or 0)
 
-
-    # Sanity check - price should be reasonable
     if price < 100 or price > 500000:
         price = 0
 
-    # Get fuel type
     fuel_raw = get_field([
         "fuelType", "fuel", "Fuel", "FuelType", "Kraftstoff"
     ]) or "petrol"
     fuel_type = normalize_fuel_type(str(fuel_raw))
     print(f"[AUTOSCOUT24.DE APIFY] Fuel raw: {fuel_raw} → normalized: {fuel_type}")
 
-    # PHEV detection: also check model name for known PHEV indicators
     is_phev = False
     if fuel_type == "hybrid":
         is_phev = True
@@ -1329,18 +1147,15 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         fuel_type = "hybrid"
         is_phev = True
 
-    # Get transmission
     trans_raw = get_field([
         "transmission", "gearbox", "Transmission", "Gearbox", "Getriebe"
     ]) or "automatic"
     transmission = normalize_transmission(str(trans_raw))
 
-    # Get CO2 - try multiple field names (including special characters)
     co2_val = get_field([
         "co2Emission", "co2", "emissionsCO2", "CO2", "Co2",
         "co2_gkm", "emissionCO2", "CO₂ emissions"
     ])
-    # Also check attrs directly for special character keys
     if not co2_val and attrs:
         for key in attrs.keys():
             if "co2" in key.lower() or "co₂" in key.lower():
@@ -1355,7 +1170,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
     if co2_val:
         co2_str = str(co2_val)
         if co2_str and co2_str != "None":
-            # Extract just the number from strings like "231 g/km (comb.)"
             digits = "".join(filter(str.isdigit, co2_str.split()[0] if co2_str.split() else co2_str))
             if digits:
                 parsed_co2 = int(digits)
@@ -1363,7 +1177,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
                     co2 = parsed_co2
                     co2_found = True
 
-    # For PHEVs: check if CO2 is the non-weighted (ICE-only) value
     if is_phev and co2_found and co2 > 100:
         co2_depleted = co2
         co2 = estimate_phev_weighted_co2(co2_depleted, 50)
@@ -1372,7 +1185,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
                     f"Controleer de officiële gewogen CO2 voor exacte BPM.")
         print(f"[AUTOSCOUT24.DE APIFY] PHEV: CO2 {co2_depleted} → weighted estimate {co2} g/km")
 
-    # Estimate CO2 from power if not available
     if not co2_found:
         co2 = default_co2
         power_val = get_field(["power", "kw", "powerKw", "Power", "Kw"])
@@ -1413,7 +1225,6 @@ def _parse_autoscout24_apify(item: dict, url: str) -> VehicleData:
         co2_note=co2_note,
     )
 
-
 async def scrape_mobile_de_apify(url: str, apify_token: str) -> ScrapeResult:
     """
     Scrape mobile.de listing via Apify actor (fallback method).
@@ -1428,11 +1239,9 @@ async def scrape_mobile_de_apify(url: str, apify_token: str) -> ScrapeResult:
     print(f"[MOBILE.DE APIFY] Scraping via Apify: {url}")
 
     actor_id = APIFY_ACTORS["mobile_de"]
-    # Normalize the URL to standard German format (handles /nl/, /fr/, /en/ versions)
     normalized_url = normalize_mobile_de_url(url)
     url_was_normalized = normalized_url != url
 
-    # The rental version (3x1t~mobile-de-scraper) requires searchPageURLs parameter
     input_data = {
         "automaticPaging": True,
         "searchCategory": "Car",
@@ -1455,11 +1264,9 @@ async def scrape_mobile_de_apify(url: str, apify_token: str) -> ScrapeResult:
 
         vehicle = parse_mobile_de_result(results[0], normalized_url)
 
-        # Store original URL if it was normalized
         if url_was_normalized:
             vehicle.original_url = url
 
-        # Validate we got real data
         if vehicle.price_eur == 0:
             return ScrapeResult(
                 success=False,
@@ -1488,7 +1295,6 @@ async def scrape_mobile_de_apify(url: str, apify_token: str) -> ScrapeResult:
             error_details=f"{str(e)} | {error_trace[:500]}",
         )
 
-
 async def scrape_autoscout24_de_apify(url: str, apify_token: str) -> ScrapeResult:
     """
     Scrape AutoScout24.de listing via Apify actor (fallback method).
@@ -1503,10 +1309,8 @@ async def scrape_autoscout24_de_apify(url: str, apify_token: str) -> ScrapeResul
     print(f"[AUTOSCOUT24.DE APIFY] Scraping via Apify: {url}")
 
     actor_id = APIFY_ACTORS["autoscout24"]
-    # Clean the URL - remove tracking parameters
     clean_url = clean_autoscout24_url(url)
 
-    # 3x1t~autoscout24-scraper-ppr expects startUrls as array of STRINGS
     input_data = {
         "startUrls": [clean_url],
         "maxItems": 1,
@@ -1527,7 +1331,6 @@ async def scrape_autoscout24_de_apify(url: str, apify_token: str) -> ScrapeResul
 
         vehicle = parse_autoscout24_result(results[0], clean_url)
 
-        # Validate we got real data
         if vehicle.price_eur == 0:
             return ScrapeResult(
                 success=False,
@@ -1555,7 +1358,6 @@ async def scrape_autoscout24_de_apify(url: str, apify_token: str) -> ScrapeResul
             error_message="Apify scraping failed.",
             error_details=f"{str(e)} | {error_trace[:500]}",
         )
-
 
 async def scrape_vehicle(url: str, apify_token: str) -> ScrapeResult:
     """
@@ -1591,56 +1393,45 @@ async def scrape_vehicle(url: str, apify_token: str) -> ScrapeResult:
             error_message="Could not extract listing ID from URL.",
         )
 
-    # Import USE_DIRECT_SCRAPING flag
     from constants import USE_DIRECT_SCRAPING
 
     if source == "mobile.de":
-        # Try direct scraping first (if enabled)
         if USE_DIRECT_SCRAPING:
             print("[SCRAPER] Trying mobile.de direct HTTP scraping...")
             result = await scrape_mobile_de_direct(url)
 
-            # If successful, return immediately
             if result.success:
                 print("[SCRAPER] Direct scraping SUCCESS")
                 return result
 
-            # If listing is offline, don't fallback (it's truly gone)
             if result.error_type == "LISTING_OFFLINE":
                 print("[SCRAPER] Listing offline, no fallback")
                 return result
 
-            # Otherwise, try Apify fallback
             print(f"[SCRAPER] Direct scraping failed ({result.error_type}), trying Apify fallback...")
         else:
             print("[SCRAPER] Direct scraping disabled, using Apify only")
 
-        # Apify fallback
         result = await scrape_mobile_de_apify(url, apify_token)
         return result
 
     elif source == "autoscout24":
-        # Try direct scraping first (if enabled)
         if USE_DIRECT_SCRAPING:
             print("[SCRAPER] Trying AutoScout24.de direct HTTP scraping...")
             result = await scrape_autoscout24_de_direct(url)
 
-            # If successful, return immediately
             if result.success:
                 print("[SCRAPER] Direct scraping SUCCESS")
                 return result
 
-            # If listing is offline, don't fallback (it's truly gone)
             if result.error_type == "LISTING_OFFLINE":
                 print("[SCRAPER] Listing offline, no fallback")
                 return result
 
-            # Otherwise, try Apify fallback
             print(f"[SCRAPER] Direct scraping failed ({result.error_type}), trying Apify fallback...")
         else:
             print("[SCRAPER] Direct scraping disabled, using Apify only")
 
-        # Apify fallback
         result = await scrape_autoscout24_de_apify(url, apify_token)
         return result
 
@@ -1650,7 +1441,6 @@ async def scrape_vehicle(url: str, apify_token: str) -> ScrapeResult:
             error_type="INVALID_URL",
             error_message=f"Unknown source: {source}",
         )
-
 
 def vehicle_to_dict(vehicle: VehicleData) -> dict:
     """Convert VehicleData to dictionary for JSON serialization."""
@@ -1671,10 +1461,8 @@ def vehicle_to_dict(vehicle: VehicleData) -> dict:
         "attributes": vehicle.attributes,
         "isPhev": vehicle.is_phev,
     }
-    # Include CO2 note for PHEVs (explains weighted CO2 estimation)
     if vehicle.co2_note:
         result["co2Note"] = vehicle.co2_note
-    # Include original URL if the URL was normalized
     if vehicle.original_url:
         result["originalUrl"] = vehicle.original_url
         result["urlWasNormalized"] = True

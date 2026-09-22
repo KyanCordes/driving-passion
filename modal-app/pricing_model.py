@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime
 import statistics
 
-
 @dataclass
 class ComparableWithScore:
     """Comparable vehicle with relevance score and normalized price."""
@@ -18,13 +17,11 @@ class ComparableWithScore:
     listing_url: str
     source: str
     location: str
-    # Derived fields
-    normalized_price: int  # Price adjusted to target year
-    relevance_score: float  # 0-1, how relevant this comparable is
-    equipment_score: float  # 0-1, how well-equipped compared to target
-    year_delta: int  # Years difference from target
-    annual_depreciation: Optional[float] = None  # Calculated depreciation per year
-
+    normalized_price: int
+    relevance_score: float
+    equipment_score: float
+    year_delta: int
+    annual_depreciation: Optional[float] = None
 
 def calculate_annual_depreciation_rate(comparables: List[dict]) -> float:
     """
@@ -40,15 +37,11 @@ def calculate_annual_depreciation_rate(comparables: List[dict]) -> float:
         Annual depreciation rate (e.g., 0.15 = 15% per year)
     """
     if len(comparables) < 2:
-        # Default depreciation rates by age bracket
-        # Older cars depreciate slower
-        return 0.08  # 8% per year default for 10+ year old cars
+        return 0.08
 
-    # Calculate price per year for each comparable
     price_per_year = []
     for comp in comparables:
         if comp.get("year") and comp.get("price_eur", 0) > 0:
-            # Rough estimation: newer = higher price
             price_per_year.append({
                 "year": comp["year"],
                 "price": comp["price_eur"],
@@ -58,10 +51,8 @@ def calculate_annual_depreciation_rate(comparables: List[dict]) -> float:
     if len(price_per_year) < 2:
         return 0.08
 
-    # Sort by year
     price_per_year.sort(key=lambda x: x["year"])
 
-    # Calculate year-over-year depreciation rates
     depreciation_rates = []
     for i in range(len(price_per_year) - 1):
         newer = price_per_year[i + 1]
@@ -73,24 +64,19 @@ def calculate_annual_depreciation_rate(comparables: List[dict]) -> float:
 
         price_diff = newer["price"] - older["price"]
 
-        # Adjust for mileage difference (rough estimate: €0.02/km value)
         mileage_diff = newer["mileage"] - older["mileage"]
         mileage_adjustment = mileage_diff * 0.02
         adjusted_price_diff = price_diff + mileage_adjustment
 
-        # Calculate annual rate
         if newer["price"] > 0:
             annual_rate = (adjusted_price_diff / newer["price"]) / year_diff
-            # Sanity check: depreciation between -30% and +5% per year
             if -0.30 <= annual_rate <= 0.05:
                 depreciation_rates.append(abs(annual_rate))
 
     if depreciation_rates:
-        # Use median to avoid outliers
         return statistics.median(depreciation_rates)
 
-    return 0.08  # Default
-
+    return 0.08
 
 def normalize_price_to_year(
     price: int,
@@ -115,21 +101,14 @@ def normalize_price_to_year(
     if year_delta == 0:
         return price
 
-    # If target is newer (e.g., 2010 vs 2008), car was worth MORE back then
-    # If target is older (e.g., 2010 vs 2012), car is worth LESS now
     if year_delta > 0:
-        # Target year is newer - depreciate backwards
-        # A 2012 car at €5000 was worth more in 2010
         factor = (1 + depreciation_rate) ** abs(year_delta)
         normalized = int(price * factor)
     else:
-        # Target year is older - appreciate forwards
-        # A 2008 car at €5000 would be worth less in 2010
         factor = (1 - depreciation_rate) ** abs(year_delta)
         normalized = int(price * factor)
 
     return normalized
-
 
 def calculate_equipment_score(
     target_equipment: List[str],
@@ -146,35 +125,26 @@ def calculate_equipment_score(
         Score from 0-1 (1.0 = same or better equipped)
     """
     if not target_equipment:
-        return 1.0  # No basis for comparison
+        return 1.0
 
-    # Count matching features
     target_set = set(feat.lower() for feat in target_equipment)
     comp_set = set(feat.lower() for feat in comparable_equipment)
 
-    # Features in common
     common = target_set.intersection(comp_set)
 
-    # Features target has that comparable doesn't
     missing_in_comp = target_set - comp_set
 
-    # Features comparable has that target doesn't (bonus)
     extra_in_comp = comp_set - target_set
 
-    # Base score: how many target features are matched
     base_score = len(common) / len(target_set) if target_set else 1.0
 
-    # Penalty for missing features
-    penalty = len(missing_in_comp) * 0.05  # -5% per missing feature
+    penalty = len(missing_in_comp) * 0.05
 
-    # Bonus for extra features
-    bonus = len(extra_in_comp) * 0.02  # +2% per extra feature
+    bonus = len(extra_in_comp) * 0.02
 
     final_score = base_score - penalty + bonus
 
-    # Clamp between 0 and 1.2 (allow 20% bonus for well-equipped cars)
     return max(0.0, min(1.2, final_score))
-
 
 def calculate_relevance_score(
     target_year: int,
@@ -201,18 +171,14 @@ def calculate_relevance_score(
     comp_price = comparable.get("price_eur", 0)
     comp_equipment = comparable.get("equipment", [])
 
-    # Year proximity score (closer = better)
     year_delta = abs(comp_year - target_year)
-    year_score = 1.0 / (1.0 + year_delta * 0.3)  # Decay as years differ
+    year_score = 1.0 / (1.0 + year_delta * 0.3)
 
-    # Mileage proximity score
     mileage_delta = abs(comp_mileage - target_mileage)
-    mileage_score = 1.0 / (1.0 + mileage_delta / 50000)  # Decay per 50k km
+    mileage_score = 1.0 / (1.0 + mileage_delta / 50000)
 
-    # Equipment score
     equipment_score = calculate_equipment_score(target_equipment, comp_equipment)
 
-    # Normalize price to target year
     normalized_price = normalize_price_to_year(
         comp_price,
         comp_year,
@@ -220,7 +186,6 @@ def calculate_relevance_score(
         depreciation_rate,
     )
 
-    # Overall relevance (weighted combination)
     relevance = (
         year_score * 0.4 +
         mileage_score * 0.4 +
@@ -228,7 +193,6 @@ def calculate_relevance_score(
     )
 
     return relevance, normalized_price, equipment_score
-
 
 def score_and_normalize_comparables(
     target_year: int,
@@ -253,10 +217,8 @@ def score_and_normalize_comparables(
     if not comparables:
         return []
 
-    # Calculate depreciation rate from comparables
     depreciation_rate = calculate_annual_depreciation_rate(comparables)
 
-    # Score each comparable
     scored_comparables = []
     for comp in comparables:
         relevance, normalized_price, equipment_score = calculate_relevance_score(
@@ -283,11 +245,9 @@ def score_and_normalize_comparables(
         )
         scored_comparables.append(scored_comp)
 
-    # Sort by relevance (best first)
     scored_comparables.sort(key=lambda x: x.relevance_score, reverse=True)
 
     return scored_comparables
-
 
 def calculate_market_value(
     scored_comparables: List[ComparableWithScore],
@@ -312,15 +272,13 @@ def calculate_market_value(
             "depreciation_rate": 0.0,
         }
 
-    # Filter by confidence threshold
     relevant_comps = [
         c for c in scored_comparables
         if c.relevance_score >= confidence_threshold
     ]
 
-    # If not enough relevant comparables, lower threshold
     if len(relevant_comps) < 3:
-        relevant_comps = scored_comparables[:5]  # Take top 5
+        relevant_comps = scored_comparables[:5]
 
     if not relevant_comps:
         return {
@@ -331,28 +289,22 @@ def calculate_market_value(
             "depreciation_rate": 0.0,
         }
 
-    # Calculate weighted average of normalized prices
     total_weight = sum(c.relevance_score for c in relevant_comps)
     weighted_value = sum(
         c.normalized_price * c.relevance_score
         for c in relevant_comps
     ) / total_weight if total_weight > 0 else 0
 
-    # Calculate equipment-adjusted value
     avg_equipment_score = statistics.mean(c.equipment_score for c in relevant_comps)
-    equipment_adjustment = (avg_equipment_score - 1.0) * weighted_value * 0.1  # ±10% for equipment
+    equipment_adjustment = (avg_equipment_score - 1.0) * weighted_value * 0.1
 
     estimated_value = int(weighted_value + equipment_adjustment)
 
-    # Value range based on estimated value
-    # Quick sale = 10% below market value, optimistic = 10% above
-    # This avoids outlier comparables (e.g. cheaper model variants) skewing the range
     low = int(estimated_value * 0.90)
     high = int(estimated_value * 1.10)
 
-    # Confidence based on number and quality of comparables
     confidence = min(1.0, (
-        len(relevant_comps) / 5.0 * 0.5 +  # More comparables = higher confidence
+        len(relevant_comps) / 5.0 * 0.5 +
         statistics.mean(c.relevance_score for c in relevant_comps) * 0.5
     ))
 
@@ -363,7 +315,7 @@ def calculate_market_value(
         "value_range": {"low": low, "high": high},
         "confidence": round(confidence, 2),
         "comparables_used": len(relevant_comps),
-        "depreciation_rate": round(depreciation_rate * 100, 1),  # As percentage
+        "depreciation_rate": round(depreciation_rate * 100, 1),
         "equipment_adjustment": int(equipment_adjustment),
         "avg_equipment_score": round(avg_equipment_score, 2),
     }

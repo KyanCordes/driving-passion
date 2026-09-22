@@ -4,14 +4,6 @@ BPM rates based on 2026 Belastingdienst forfaitaire tabel.
 Includes historical regimes for keuzerecht (optimaal regime) berekening.
 """
 
-# =============================================================================
-# BPM 2026 TARIEVEN (huidige regime)
-# =============================================================================
-
-# CO2 tarief schijven (g/km) - Officiële 2026 tarieven
-# Bron: https://www.belastingdienst.nl/wps/wcm/connect/nl/bpm/content/personenauto-bpm-tarief-berekenen
-# Formule: (CO2 - threshold) * rate + base
-# threshold = "kolom 1" uit de officiële tabel (de aftrekwaarde)
 CO2_BRACKETS = [
     {"min": 0, "max": 77, "threshold": 0, "rate": 2, "base": 687},
     {"min": 78, "max": 100, "threshold": 77, "rate": 82, "base": 841},
@@ -20,34 +12,9 @@ CO2_BRACKETS = [
     {"min": 156, "max": float("inf"), "threshold": 155, "rate": 594, "base": 14538},
 ]
 
-# Diesel toeslag - Officiële 2026 tarieven
-# Bron: https://www.belastingdienst.nl/wps/wcm/connect/nl/bpm/content/personenauto-bpm-tarief-berekenen
-# Formule: (CO2 - 69) × €114,83 voor auto's met CO2 > 70 g/km
-# Let op: drempel is >70 (dus vanaf 71), maar aftrek is 69!
 DIESEL_SURCHARGE_RATE = 114.83
-DIESEL_SURCHARGE_THRESHOLD = 70  # Toeslag geldt bij CO2 > 70
-DIESEL_SURCHARGE_SUBTRACT = 69   # Maar de formule trekt 69 af
-
-# =============================================================================
-# HISTORISCHE BPM REGIMES (voor keuzerecht)
-# =============================================================================
-# Bij import mag de importeur kiezen welk belastingregime wordt toegepast:
-# - Het regime van de Datum Eerste Toelating (DET)
-# - Het regime van de Datum Aangifte (2026)
-# - Elk tussenliggend regime
-# Het laagste tarief mag worden gekozen (Artikel 110 VWEU).
-#
-# Formule per regime: (CO2 - threshold) * rate + base
-# base = cumulatieve BPM aan einde vorige schijf (= vaste voet voor schijf 1)
-#
-# Bronnen:
-# - 2026: Belastingdienst officieel (GEVERIFIEERD)
-# - 2025: Belastingdienst/Promovendum (GEVERIFIEERD)
-# - 2024: Belastingdienst/AutoRAI (GEVERIFIEERD)
-# - 2023: Geschat via autonome vergroening (GESCHAT)
-# - 2022: Geschat, gecorrigeerd met rijksfinancien data punt (GESCHAT)
-# - 2021: Geschat via interpolatie (GESCHAT)
-# - 2020: MrWheelson/Rijksoverheid - eerste WLTP jaar H2 (GEVERIFIEERD)
+DIESEL_SURCHARGE_THRESHOLD = 70
+DIESEL_SURCHARGE_SUBTRACT = 69
 
 HISTORICAL_BPM_REGIMES = [
     {
@@ -171,15 +138,6 @@ HISTORICAL_BPM_REGIMES = [
     },
 ]
 
-# =============================================================================
-# FORFAITAIRE AFSCHRIJVINGSTABEL 2026
-# =============================================================================
-# Officiële methode: Basispercentage + maandelijkse opslag
-# Bron: https://www.belastingdienst.nl/wps/wcm/connect/nl/bpm/content/bpm-afschrijving-koerslijst-taxatierapport-forfaitaire-tabel
-#
-# Formule: afschrijving = base_percentage + (maanden_in_periode * monthly_addition)
-# waarbij maanden_in_periode = maanden sinds start van de periode
-
 DEPRECIATION_TABLE = [
     {"min_months": 0, "max_months": 1, "base_percentage": 0, "monthly_addition": 12},
     {"min_months": 1, "max_months": 3, "base_percentage": 12, "monthly_addition": 4},
@@ -197,10 +155,6 @@ DEPRECIATION_TABLE = [
     {"min_months": 114, "max_months": float("inf"), "base_percentage": 81, "monthly_addition": 0.19},
 ]
 
-# =============================================================================
-# IMPORT KOSTEN
-# =============================================================================
-
 DEFAULT_IMPORT_COSTS = {
     "transport": 450,
     "rdw_inspection": 85,
@@ -211,35 +165,21 @@ DEFAULT_IMPORT_COSTS = {
 
 TOTAL_DEFAULT_IMPORT_COSTS = sum(DEFAULT_IMPORT_COSTS.values())
 
-# =============================================================================
-# MARGE DREMPELS
-# =============================================================================
-
 MARGIN_THRESHOLDS = {
-    "go": 2500,        # Minimale marge voor GO advies
-    "consider": 1000,  # Minimale marge voor CONSIDER advies
-    "safe_margin": 500,  # Minimale veilige marge voor GO advies
+    "go": 2500,
+    "consider": 1000,
+    "safe_margin": 500,
 }
 
-# =============================================================================
-# SCRAPER CONFIGURATIE
-# =============================================================================
-
-# Direct scraping toggle - set to False to disable direct HTTP scraping and use Apify only
 USE_DIRECT_SCRAPING = True
 
-# Firecrawl toggles
-USE_FIRECRAWL_FALLBACK = True   # Use Firecrawl as fallback when direct scraping fails
-USE_FIRECRAWL_SEARCH = True     # Use Firecrawl web search as additional Dutch market source
+USE_FIRECRAWL_FALLBACK = True
+USE_FIRECRAWL_SEARCH = True
 
 APIFY_ACTORS = {
-    "mobile_de": "3x1t~mobile-de-scraper",  # Rental version (not PPR) - supports detail pages
-    "autoscout24": "3x1t~autoscout24-scraper-ppr",  # Same developer as mobile.de
-    "marktplaats": "ivanvs~marktplaats-scraper",  # Dutch marketplace
+    "mobile_de": "3x1t~mobile-de-scraper",
+    "autoscout24": "3x1t~autoscout24-scraper-ppr",
+    "marktplaats": "ivanvs~marktplaats-scraper",
 }
-
-# =============================================================================
-# AI CONFIGURATIE
-# =============================================================================
 
 DEFAULT_AI_MODEL = "anthropic/claude-sonnet-4"
